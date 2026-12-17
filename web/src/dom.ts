@@ -28,6 +28,67 @@ export function field(label: string, control: HTMLElement, help?: string): HTMLE
 
 export const link = (href: string, text: string, kind = "button") => h("a", { href, class: kind }, text);
 
+/** タグ名の前の「#」。読み上げには含めない。 */
+export const hash = () => h("span", { "aria-hidden": "true" }, "# ");
+
+/** 内部のコードを、日本語の理由と対処にする。 */
+const CODES: Record<string, { reason: string; action: string }> = {
+  personal_info: { reason: "私人の氏名・住所・電話番号・メールアドレスなどに見えます", action: "公表されている名前だけを送ります。該当する語は外してください" },
+  invalid_word: { reason: "読みか語句に、使えない文字や長さがあります", action: "読みはひらがな、長音（ー）、中黒（・）だけにしてください" },
+  invalid_reading: { reason: "読みに使えない文字があります", action: "読みはひらがな、長音（ー）、中黒（・）だけにしてください" },
+  invalid_tags: { reason: "タグの形が正しくありません", action: "タグは 32 文字までの文字・数字・-・_ で、1 語に 10 個までです" },
+  duplicate: { reason: "同じタグにすでに同じ語があります", action: "対応は要りません" },
+  hidden: { reason: "この語は非公開になりました", action: "公開が必要なら、内容を直して投稿し直してください" },
+  verification_failed: { reason: "人の操作の確認が通りませんでした", action: "確認が終わってから、もう一度送ってください" },
+  rate_limited: { reason: "短い間に操作が多すぎます", action: "1 分ほど待ってから、もう一度試してください" },
+  invalid_request: { reason: "送った内容が受け付けられませんでした", action: "入力を見直してください" },
+  invalid_token: { reason: "鍵が正しくありません", action: "受付番号と取り下げ用の鍵を確かめてください" },
+  not_found: { reason: "見つかりませんでした", action: "受付番号や URL を確かめてください" },
+  unavailable: { reason: "この操作はまだ使えません", action: "時間をおいて、もう一度試してください" },
+  internal: { reason: "サーバー側で失敗しました", action: "時間をおいて、もう一度試してください" },
+};
+
+/** コードの説明。知らないコードは汎用の文言にして、コードを小さく添える。 */
+export function explain(code: string): HTMLElement {
+  const known = CODES[code];
+  return h(
+    "span",
+    {},
+    known ? `${known.reason}。${known.action}` : "理由を表示できません。時間をおいて、もう一度試してください",
+    " ",
+    h("small", {}, `（${code}）`),
+  );
+}
+
+/** 除外の理由。日本語ならそのまま、コードなら対応表で直す。 */
+export function reasonText(reason: string): string {
+  return /^[a-z][a-z0-9_]*$/.test(reason) ? (CODES[reason]?.reason ?? reason) : reason;
+}
+
+/** 手動でコピーするための、選択済みの欄。 */
+export function manualCopy(text: string): HTMLElement {
+  const input = h("input", { type: "text", readOnly: true, value: text });
+  input.setAttribute("aria-label", "コピーする文字列");
+  const box = h("div", { class: "field" }, input, h("p", { class: "help" }, "自動でコピーできませんでした。長押しでコピーしてください。"));
+  queueMicrotask(() => {
+    input.focus();
+    input.select();
+  });
+  return box;
+}
+
+/** クリップボードへ入れる。失敗したら host に手動コピーの欄を出して false を返す。 */
+export async function copyToClipboard(text: string, host: HTMLElement): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    host.replaceChildren();
+    return true;
+  } catch {
+    host.replaceChildren(manualCopy(text));
+    return false;
+  }
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   const body = await response.json().catch(() => null);
@@ -87,17 +148,28 @@ export function turnstile(container: HTMLElement, siteKey: string) {
   let token = "";
   let widget: string | undefined;
   // ウィジェットが後から現れても、下のボタンが動かないようにする
-  container.classList.add("turnstile");
+  container.classList.add("turnstile", "waiting");
   loadTurnstile()
     .then(() => {
-      widget = window.turnstile.render(container, { sitekey: siteKey, callback: (t: string) => (token = t) });
+      widget = window.turnstile.render(container, {
+        sitekey: siteKey,
+        callback: (t: string) => {
+          token = t;
+          container.classList.remove("waiting");
+        },
+      });
     })
-    .catch((error: Error) => container.replaceChildren(error.message));
+    .catch((error: Error) => {
+      container.classList.remove("waiting");
+      container.replaceChildren(error.message);
+    });
   return {
     token: () => token,
     reset: () => {
       token = "";
-      if (widget !== undefined) window.turnstile.reset(widget);
+      if (widget === undefined) return;
+      container.classList.add("waiting");
+      window.turnstile.reset(widget);
     },
   };
 }
