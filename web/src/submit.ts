@@ -1,9 +1,10 @@
 // 投稿（ファイル・1 語ずつ・投稿用 URL）、鍵での状態の確認と取り下げ、通報。
 
 import { loginMessage, loginPanel } from "./account";
+import { findCategory, pickCategory, restoreChoice } from "./category";
 import { collector, keyOf } from "./collector";
 import { type Draft, draftsOf, loadDrafts, saveDrafts, setGuard } from "./drafts";
-import { ApiFailure, api, explain, field, forgetMe, h, hash, link, loadConfig, loadMe, num, POS_LABELS, post, statusText, turnstile } from "./dom";
+import { ApiFailure, api, explain, field, forgetMe, h, link, loadConfig, loadMe, num, POS_LABELS, post, statusText, turnstile } from "./dom";
 import { parseFragment } from "./fragment";
 
 /** ログインで画面を離れる間、投稿用 URL の語を置いておく場所。 */
@@ -43,13 +44,14 @@ export async function submit(view: HTMLElement) {
     return;
   }
   const config = await loadConfig();
-  const file: Draft[] = saved?.file ?? [];
-  const direct: Draft[] = saved?.direct ?? [];
+  const restore = (d: Draft): Draft => ({ reading: d.reading, surface: d.surface, pos: d.pos, selected: d.selected, ...restoreChoice(config.categories, d) });
+  const file: Draft[] = saved?.file.map(restore) ?? [];
+  const direct: Draft[] = saved?.direct.map(restore) ?? [];
   const known = new Set(direct.map(keyOf));
-  for (const word of linked) {
+  for (const { category, tags, ...word } of linked) {
     if (known.has(keyOf(word))) continue;
     known.add(keyOf(word));
-    direct.push({ ...word, selected: true });
+    direct.push({ ...word, category: pickCategory(config.categories, category, tags), request: "", selected: true });
   }
   const source = via || saved?.via || "";
   const fromLink = linked.length > 0 || Boolean(saved?.linked && saved.direct.length);
@@ -70,8 +72,8 @@ export async function submit(view: HTMLElement) {
     else timer = setTimeout(save, 400) as unknown as number;
   };
   const items = [
-    { title: "ファイルから", ...collector({ config, kind: "file", drafts: file, via: "", linked: false, shared: saved?.common.file ?? "", changed }) },
-    { title: "1 語ずつ", ...collector({ config, kind: "direct", drafts: direct, via: source, linked: fromLink, shared: saved?.common.direct ?? "", changed }) },
+    { title: "ファイルから", ...collector({ config, kind: "file", drafts: file, via: "", linked: false, shared: restoreChoice(config.categories, saved?.common.file), changed }) },
+    { title: "1 語ずつ", ...collector({ config, kind: "direct", drafts: direct, via: source, linked: fromLink, shared: restoreChoice(config.categories, saved?.common.direct), changed }) },
   ];
   const buttons = items.map(({ title, panel }, index) => {
     const button = h("button", { type: "button", class: "button", role: "tab", id: `tab-${index}`, onclick: () => select(index) }, title);
@@ -202,7 +204,8 @@ export async function report(view: HTMLElement) {
   }
   const config = await loadConfig();
   const tag = query.get("tag") || word.tags?.[0];
-  const back = () => (tag ? h("a", { href: `/tags/${encodeURIComponent(tag)}`, class: "button" }, hash(), `${tag} の辞書へ戻る`) : link("/", "辞書を探す"));
+  const name = tag && (findCategory(config.categories, tag)?.name ?? tag);
+  const back = () => (tag ? link(`/tags/${encodeURIComponent(tag)}`, `${name} の辞書へ戻る`) : link("/", "辞書を探す"));
   const choices = REASONS.map((text) => h("input", { type: "radio", name: "reason", value: text }));
   const detail = h("textarea", { maxLength: 480, rows: 4 });
   const widget = h("div");

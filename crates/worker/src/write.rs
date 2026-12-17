@@ -4,11 +4,13 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use verbivium_core::category::{self, Category};
 use verbivium_core::release::hex;
-use verbivium_core::{MAX_TAGS_PER_WORD, Pos, Word, looks_private, normalize_tag};
+use verbivium_core::{Pos, Word, looks_private, normalize_tag};
 use worker::{D1Database, Env, Fetch, Headers, Method, Request, RequestInit, Response};
 
 use crate::auth;
+use crate::categories;
 use crate::http::{
     ApiError, Result, execute, number, private_json, random_bytes, row, rows, statement, text,
 };
@@ -16,7 +18,7 @@ use crate::http::{
 /// ログインして登録した行の `withdraw_token_hash`。鍵は発行しない。
 const ACCOUNT: &str = "account";
 
-pub const TERMS_VERSION: &str = "2026-12-17.2";
+pub const TERMS_VERSION: &str = "2026-12-18.1";
 /// 1 回の送信の上限と、利用者ごと・投稿元ごとの 24 時間の上限。
 pub const MAX_BATCH: usize = 50_000;
 const MAX_PER_DAY: i64 = 100_000;
@@ -119,7 +121,9 @@ struct SubmittedWord {
     reading: String,
     surface: String,
     pos: Pos,
-    tags: Vec<String>,
+    /// カテゴリの slug か、一覧に無いときの希望の名前の、どちらか一方。
+    category: Option<String>,
+    category_request: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -129,40 +133,60 @@ struct Stored {
     surface: String,
     pos: &'static str,
     tags: String,
+    request: Option<String>,
     code: Option<&'static str>,
 }
 
+/// 入れるカテゴリの slug か、まだ一覧に無い希望の名前を返す。
+fn chosen(
+    word: &SubmittedWord,
+    categories: &[Category],
+) -> std::result::Result<(Option<String>, Option<String>), &'static str> {
+    let (index, request) = match (&word.category, &word.category_request) {
+        (Some(slug), None) => {
+            let index = normalize_tag(slug)
+                .ok()
+                .and_then(|slug| category::by_slug(categories, &slug))
+                .ok_or("invalid_category")?;
+            (Some(index), None)
+        }
+        (None, Some(name)) => {
+            if looks_private(name) {
+                return Err("personal_info");
+            }
+            let name = category::normalize_name(name).map_err(|_| "invalid_category")?;
+            match category::find(categories, &name) {
+                Some(index) => (Some(index), None),
+                None => (None, Some(name)),
+            }
+        }
+        _ => return Err("invalid_category"),
+    };
+    Ok((index.map(|i| categories[i].slug.clone()), request))
+}
+
 /// 機械検査。使えない語は理由を付けて記録し、内容は残さない。
-fn check(index: usize, word: &SubmittedWord) -> Stored {
+fn check(index: usize, word: &SubmittedWord, categories: &[Category]) -> Stored {
     let checked = (|| {
         if looks_private(&word.surface) || looks_private(&word.reading) {
             return Err("personal_info");
         }
         let normalized =
             Word::normalized(&word.reading, &word.surface, word.pos).map_err(|_| "invalid_word")?;
-        if word.tags.is_empty() || word.tags.len() > MAX_TAGS_PER_WORD {
-            return Err("invalid_tags");
-        }
-        let mut tags = word
-            .tags
-            .iter()
-            .map(|tag| normalize_tag(tag))
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(|_| "invalid_tags")?;
-        tags.sort();
-        tags.dedup();
-        Ok((normalized, tags))
+        Ok((normalized, chosen(word, categories)?))
     })();
-    let (reading, surface, tags, code) = match checked {
-        Ok((w, tags)) => (w.reading, w.surface, tags, None),
-        Err(code) => (String::new(), String::new(), Vec::new(), Some(code)),
+    let (reading, surface, slug, request, code) = match checked {
+        Ok((w, (slug, request))) => (w.reading, w.surface, slug, request, None),
+        Err(code) => (String::new(), String::new(), None, None, Some(code)),
     };
     Stored {
         idx: index,
         reading,
         surface,
         pos: word.pos.as_str(),
-        tags: json!(tags).to_string(),
+        // カテゴリは 1 つ。決まっていなければ空の配列
+        tags: json!(slug.into_iter().collect::<Vec<_>>()).to_string(),
+        request,
         code,
     }
 }
@@ -205,11 +229,12 @@ pub async fn submit(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
     }
     verify_human(env, &submission.turnstile_token).await?;
     let source = source_hash(req, env)?;
+    let categories = categories::load(db).await?.list;
     let stored: Vec<Stored> = submission
         .words
         .iter()
         .enumerate()
-        .map(|(i, w)| check(i, w))
+        .map(|(i, w)| check(i, w, &categories))
         .collect();
     let batch_id = hex(&random_bytes::<16>()?);
     let via: String = submission
@@ -224,8 +249,8 @@ pub async fn submit(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
     let recent = "created_at > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day') AND batch_id <> ?1";
     let room = MAX_PER_DAY - submission.words.len() as i64;
     let insert = format!(
-        "INSERT INTO submissions (batch_id, idx, source_hash, withdraw_token_hash, reading, surface, pos, tags, terms_version, status, reject_code, via, created_at, user_id) \
-         SELECT ?1, json_extract(value, '$.idx'), ?2, '{ACCOUNT}', json_extract(value, '$.reading'), json_extract(value, '$.surface'), json_extract(value, '$.pos'), json_extract(value, '$.tags'), ?3, \
+        "INSERT INTO submissions (batch_id, idx, source_hash, withdraw_token_hash, reading, surface, pos, tags, category_request, terms_version, status, reject_code, via, created_at, user_id) \
+         SELECT ?1, json_extract(value, '$.idx'), ?2, '{ACCOUNT}', json_extract(value, '$.reading'), json_extract(value, '$.surface'), json_extract(value, '$.pos'), json_extract(value, '$.tags'), json_extract(value, '$.request'), ?3, \
          CASE WHEN json_extract(value, '$.code') IS NULL THEN 'queued' ELSE 'rejected' END, json_extract(value, '$.code'), ?4, {NOW}, ?6 FROM json_each(?5) \
          WHERE EXISTS (SELECT 1 FROM users WHERE id = ?6) \
          AND (SELECT COUNT(*) FROM submissions WHERE source_hash = ?2 AND {recent}) <= {room} \
@@ -345,12 +370,14 @@ WHERE s.status = 'accepted' AND (a.alias_of IS NULL OR EXISTS (SELECT 1 FROM wor
 
 /// 利用者の投稿で付いたタグのうち、残る投稿が無くなったもの。
 /// 別名は統合先と同じタグとして数えるので、残してある別名の行も一緒に消える。
+/// 子に入れた投稿は親にも入っているので、どちらの側も親まで含めて数える。
 const ORPHANED: &str = "word_tags.source_id = 1 AND word_tags.removed_at IS NULL \
 AND word_tags.word_id IN (SELECT word_id FROM submissions WHERE batch_id = ?1) \
-AND (word_tags.word_id, (SELECT COALESCE(alias_of, id) FROM tags WHERE id = word_tags.tag_id)) IN (SELECT w.word_id, COALESCE(t.alias_of, t.id) FROM submissions w, json_each(w.tags) k JOIN tags t ON t.slug = k.value \
+AND (word_tags.word_id, (SELECT COALESCE(alias_of, id) FROM tags WHERE id = word_tags.tag_id)) IN (SELECT w.word_id, c.id FROM submissions w, json_each(w.tags) k JOIN tags t ON t.slug = k.value \
+JOIN tags c ON c.id IN (COALESCE(t.alias_of, t.id), (SELECT p.parent_id FROM tags p WHERE p.id = COALESCE(t.alias_of, t.id))) \
 WHERE w.batch_id = ?1 AND w.status = 'withdrawn' AND w.word_id IS NOT NULL) \
 AND NOT EXISTS (SELECT 1 FROM submissions s, json_each(s.tags) j JOIN tags g ON g.slug = j.value \
-WHERE s.word_id = word_tags.word_id AND s.status = 'accepted' AND COALESCE(g.alias_of, g.id) = (SELECT COALESCE(alias_of, id) FROM tags WHERE id = word_tags.tag_id))";
+WHERE s.word_id = word_tags.word_id AND s.status = 'accepted' AND (SELECT COALESCE(alias_of, id) FROM tags WHERE id = word_tags.tag_id) IN (COALESCE(g.alias_of, g.id), (SELECT p.parent_id FROM tags p WHERE p.id = COALESCE(g.alias_of, g.id))))";
 
 pub async fn withdraw(req: &mut Request, db: &D1Database, batch_id: &str) -> Result<Response> {
     let token = req
@@ -431,7 +458,7 @@ pub async fn withdraw_batch(
         // 取り下げた内容は残さない（上の文がタグを読むので、最後に消す）
         statement(
             db,
-            "UPDATE submissions SET reading = '', surface = '', tags = '[]' WHERE batch_id = ?1 AND status = 'withdrawn'",
+            "UPDATE submissions SET reading = '', surface = '', tags = '[]', category_request = NULL WHERE batch_id = ?1 AND status = 'withdrawn'",
             &batch,
         )?,
     ])
@@ -518,9 +545,10 @@ async fn alias(req: &mut Request, db: &D1Database, slug: &str) -> Result<Respons
         id: i64,
         status: String,
         alias_of: Option<i64>,
+        parent_id: Option<i64>,
     }
     let to = body::<Body>(req, MAX_BODY).await?.to;
-    let find = "SELECT id, status, alias_of FROM tags WHERE slug = ?1";
+    let find = "SELECT id, status, alias_of, parent_id FROM tags WHERE slug = ?1";
     let source: Tag = row(db, find, &[text(slug)])
         .await?
         .ok_or_else(ApiError::not_found)?;
@@ -539,7 +567,22 @@ async fn alias(req: &mut Request, db: &D1Database, slug: &str) -> Result<Respons
     match source.alias_of {
         Some(current) if current == target.id => {}
         Some(_) => return Err(ApiError::invalid("すでに別のタグへ統合しています")),
-        None => merge(db, source.id, target.id).await?,
+        None => {
+            // 親の辞書の行は付け替えないので、上下関係が変わる統合はできない
+            let child: Option<Value> = row(
+                db,
+                "SELECT 1 AS found FROM tags WHERE parent_id = ?1 AND alias_of IS NULL LIMIT 1",
+                &[number(source.id)],
+            )
+            .await?;
+            if child.is_some() {
+                return Err(ApiError::invalid("子のあるタグは統合できません"));
+            }
+            if source.parent_id != target.parent_id {
+                return Err(ApiError::invalid("親が違うタグには統合できません"));
+            }
+            merge(db, source.id, target.id).await?
+        }
     }
     #[derive(Deserialize)]
     struct Slug {
@@ -568,7 +611,9 @@ async fn merge(db: &D1Database, source: i64, target: i64) -> Result<()> {
     if imported.is_some() {
         return Err(ApiError::invalid("取込元の語があるタグは統合できません"));
     }
-    const FREE: &str = "(SELECT COUNT(*) FROM tags WHERE id IN (?1, ?2) AND alias_of IS NULL) = 2";
+    // 確かめた後に子が作られた統合元も、反映しない
+    const FREE: &str = "(SELECT COUNT(*) FROM tags WHERE id IN (?1, ?2) AND alias_of IS NULL) = 2 \
+                        AND NOT EXISTS (SELECT 1 FROM tags WHERE parent_id = ?1 AND alias_of IS NULL)";
     let both = [number(source), number(target)];
     let statements = [
         format!("UPDATE tags SET merged_at = {PRECISE_NOW} WHERE id = ?1 AND {FREE}"),
@@ -612,14 +657,15 @@ pub async fn admin(
     let post = req.method() == Method::Post;
     match path {
         ["pending"] if !post => {
-            let tags: Vec<Value> = rows(
+            // カテゴリが決まっていない希望の名前。held は、判定が出ずに保留したもの
+            let requests: Vec<Value> = rows(
                 db,
-                "SELECT slug, created_at FROM tags WHERE status = 'pending' AND alias_of IS NULL ORDER BY id LIMIT 200",
+                "SELECT category_request AS name, SUM(status = 'queued') AS queued, SUM(status = 'held') AS held FROM submissions WHERE category_request IS NOT NULL AND tags = '[]' AND status IN ('queued', 'held') GROUP BY category_request ORDER BY MIN(id) LIMIT 200",
                 &[],
             )
             .await?;
             let reports: Vec<Value> = rows(db, "SELECT r.word_id, r.reason, r.created_at, w.reading, w.surface FROM reports r JOIN words w ON w.id = r.word_id WHERE r.status = 'open' ORDER BY r.id LIMIT 200", &[]).await?;
-            private_json(200, &json!({"tags": tags, "reports": reports}))
+            private_json(200, &json!({"requests": requests, "reports": reports}))
         }
         // 区切りの月曜を待たずに、待ちの投稿を今すぐ検査する
         ["review"] if post => {
@@ -631,11 +677,6 @@ pub async fn admin(
             )
             .await?;
             private_json(200, &json!({"submissions": counts}))
-        }
-        ["tags", slug, "approve"] if post => {
-            let slug = crate::http::percent_decode(slug).ok_or_else(ApiError::not_found)?;
-            execute(db, &format!("UPDATE tags SET status = 'public', dirty = dirty + 1, updated_at = {NOW} WHERE slug = ?1 AND status = 'pending'"), &[text(&slug)]).await?;
-            private_json(200, &json!({"ok": true}))
         }
         ["tags", slug, "alias"] if post => {
             let slug = crate::http::percent_decode(slug).ok_or_else(ApiError::not_found)?;

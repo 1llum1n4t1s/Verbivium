@@ -2,6 +2,7 @@
 //! ここは通信にもファイルにも触れない。
 
 pub mod auth;
+pub mod category;
 pub mod formats;
 #[cfg(feature = "release")]
 pub mod release;
@@ -14,7 +15,6 @@ use unicode_normalization::UnicodeNormalization;
 pub const MAX_READING: usize = 100;
 pub const MAX_SURFACE: usize = 200;
 pub const MAX_TAG: usize = 32;
-pub const MAX_TAGS_PER_WORD: usize = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

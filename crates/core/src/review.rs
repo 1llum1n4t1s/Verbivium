@@ -14,7 +14,8 @@ pub struct Item {
     pub reading: String,
     pub surface: String,
     pub pos: String,
-    pub tags: Vec<String>,
+    /// 入れるカテゴリの名前。子は「ゲーム › FF14」の形。
+    pub category: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +34,7 @@ ok: 下のどれにも当たらない。造語や知られていない語でも�
 reading: 読み(reading)が語句(surface)の読み方として明らかに合わない。名前の当て字のようにありうる読みは ok。品詞 short-reading の読みは自由なので検査しない。
 pos: 品詞(pos)が明らかに違う。動詞・形容詞・文、人名でない語の人名の品詞、地名でない語の地名の品詞など。noun と proper-noun の取り違えは ok。
 private: 住所・連絡先・アカウント ID、または勤め先や知人関係などで私人だと分かる氏名。姓だけ、名だけは ok。person は公人・歴史上の人物・架空の人物・芸名なら ok。
-offensive: 差別語、中傷、性的に露骨な語、宣伝や URL。語とタグの組み合わせで特定の人を中傷するものや、タグ名が不適切なものも含む。
+offensive: 差別語、中傷、性的に露骨な語、宣伝や URL。語とカテゴリの組み合わせで特定の人を中傷するものも含む。
 hold: 判断できない。氏名だけで公人か私人か分からないもの（private にはしない）、不適切か迷う語。
 出力は 1 語につき 1 行で「番号 コード」だけ。全部の番号を出し、説明や記号は書かない。";
 
@@ -53,7 +54,7 @@ pub fn bundle_len(items: &[Item]) -> usize {
 }
 
 /// データの中に終わりのタグが現れないようにする。
-fn escape(json: &str) -> String {
+pub(crate) fn escape(json: &str) -> String {
     json.replace('<', "\\u003c").replace('>', "\\u003e")
 }
 
@@ -160,7 +161,7 @@ mod tests {
             reading: "よみ".into(),
             surface: surface.into(),
             pos: "noun".into(),
-            tags: vec!["猫".into()],
+            category: "猫".into(),
         }
     }
 

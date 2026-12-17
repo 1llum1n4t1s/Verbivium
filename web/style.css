@@ -185,7 +185,7 @@ textarea { display: block; resize: vertical; }
 /* 欄の誤りは、欄のすぐ下に出す */
 :is(.field, fieldset) > .error { margin-block: 0.25rem; }
 :is(.field, fieldset) > .error:empty { margin: 0; }
-:is(input, textarea)[aria-invalid="true"] { border: 2px solid var(--danger); }
+:is(input, select, textarea)[aria-invalid="true"] { border: 2px solid var(--danger); }
 input:is([type="checkbox"], [type="radio"]) { flex: none; inline-size: 1.25rem; block-size: 1.25rem; accent-color: var(--primary); }
 input[type="file"] { max-inline-size: 100%; color: var(--ink); font: inherit; }
 input[type="file"]::file-selector-button { min-block-size: 3rem; margin-inline-end: 0.75rem; padding-inline: 1.25rem; border: 1px solid var(--gold-edge); border-radius: 0.5rem; background: var(--card); color: var(--primary); font: inherit; cursor: pointer; }
@@ -214,8 +214,7 @@ main nav { margin-block-end: 1rem; }
 .tools { display: flex; flex-wrap: wrap; gap: 0 0.75rem; }
 .tools .field { flex: 1 1 14rem; }
 .pager { justify-content: center; margin-block: 0.5rem; }
-.tag-assist:not(:empty) { margin-block: -0.5rem 1rem; }
-.tag-assist p { margin-block: 0.25rem; }
+.related { margin-block: 0.75rem 1rem; }
 
 /* 辞書の一覧。左に揃えて並べ、語数が多いほど名前を少し大きくする（data-size は語数の桁） */
 .list.cloud { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; margin: 0; }

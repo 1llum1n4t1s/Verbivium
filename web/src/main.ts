@@ -106,7 +106,7 @@ async function render() {
   markNav();
   describe(view);
   const heading = view.querySelector("h1");
-  const name = heading?.textContent?.replace(/^#\s*/, "").trim();
+  const name = heading?.textContent?.trim();
   document.title = location.pathname === "/" ? "Verbivium — IME のユーザー辞書を共有する" : name ? `${name} — Verbivium` : "Verbivium";
   if (heading && !initial) {
     heading.tabIndex = -1;

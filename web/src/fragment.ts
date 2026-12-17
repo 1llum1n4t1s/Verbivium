@@ -1,11 +1,10 @@
 // 投稿用 URL（`#v=1&data=…&via=…`）の読み取り。
 
 export interface Linked {
-  words: { reading: string; surface: string; pos: string; tags: string }[];
+  /** `tags` は旧形式。カテゴリを選ぶ手掛かりにだけ使う（`pickCategory`）。 */
+  words: { reading: string; surface: string; pos: string; category: string; tags: string[] }[];
   via: string;
 }
-
-export const splitTags = (text: string) => text.split(/[\s,、]+/).filter(Boolean);
 
 /** 読めない内容は、語が無いものにする。 */
 export function parseFragment(hash: string, positions: Record<string, string>): Linked {
@@ -23,7 +22,8 @@ export function parseFragment(hash: string, positions: Record<string, string>): 
           reading: String(word.reading ?? ""),
           surface: String(word.surface ?? ""),
           pos: Object.hasOwn(positions, pos) ? pos : "noun",
-          tags: Array.isArray(word.tags) ? word.tags.join(" ") : "",
+          category: typeof word.category === "string" ? word.category : "",
+          tags: Array.isArray(word.tags) ? word.tags.map(String) : [],
         };
       }),
     };

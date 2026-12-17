@@ -1,11 +1,10 @@
 // 登録画面の 1 つのタブ。語を集め、一覧で確かめて送る。
 
 import { googleButton, startUrl } from "./account";
+import { type Category, categoryField, categoryName, type Choice, choiceProblem, OTHER, payloadOf, requestName } from "./category";
 import type { Draft } from "./drafts";
 import { ApiFailure, type Config, date, explain, field, forgetMe, h, link, num, PERSONAL, POS_LABELS, posSelect, post, reasonText, turnstile } from "./dom";
-import { splitTags } from "./fragment";
 import { parseFile } from "./parser";
-import { tagAssist } from "./tag-assist";
 
 /** 語の集め方。一覧と送信は、集め方ごとに分ける。 */
 export type Kind = "file" | "direct";
@@ -60,12 +59,12 @@ const exportGuides = () => [
 /** 絞り込みの形。全角半角・大文字小文字・かなカナを区別しない。 */
 const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 
-/** 単語・よみ・品詞・ハッシュタグの入力欄。 */
-function wordFields(initial: Partial<Draft>, tagsLabel: string, tagsHelp?: string) {
+/** 単語・よみ・品詞・カテゴリの入力欄。`required` でなければ、カテゴリは未選択のままでよい。 */
+function wordFields(categories: Category[], initial: Partial<Draft>, categoryLabel: string, required: boolean) {
   const surface = h("input", { type: "text", maxLength: 200, autocomplete: "off", value: initial.surface ?? "" });
   const reading = h("input", { type: "text", maxLength: 100, autocomplete: "off", value: initial.reading ?? "" });
   const pos = posSelect(initial.pos);
-  const tags = h("input", { type: "text", maxLength: 200, autocomplete: "off", value: initial.tags ?? "" });
+  const category = categoryField(categories, initial, categoryLabel, required ? "選んでください" : "まとめて選んだカテゴリを使う");
   const person = h("p", { class: "warning" }, "私人の名前は登録できません。公表されている芸名・著名人の名前だけを登録してください。");
   const warn = () => {
     person.hidden = !PERSONAL.has(pos.value);
@@ -73,31 +72,40 @@ function wordFields(initial: Partial<Draft>, tagsLabel: string, tagsHelp?: strin
   pos.addEventListener("change", warn);
   warn();
   const missing = h("p", { class: "error", role: "alert" });
-  for (const input of [surface, reading]) {
+  const problems = () => {
+    const choice = category.value();
+    return {
+      empty: [surface, reading].filter((input) => !input.value.trim()),
+      wrong: required || choice.category ? choiceProblem(categories, choice) : null,
+    };
+  };
+  for (const input of [surface, reading, category.select, category.request]) {
     input.addEventListener("input", () => {
       input.removeAttribute("aria-invalid");
-      if (surface.value.trim() && reading.value.trim()) missing.textContent = "";
+      const { empty, wrong } = problems();
+      if (!empty.length && !wrong) missing.textContent = "";
     });
   }
-  /** 空の欄に印を付けて移る。そろっていれば true。 */
+  /** 足りない欄に印を付けて移る。そろっていれば true。 */
   const check = () => {
-    const empty = [surface, reading].filter((input) => !input.value.trim());
+    const { empty, wrong } = problems();
     for (const input of empty) input.setAttribute("aria-invalid", "true");
-    missing.textContent = empty.length ? `${empty.map((input) => (input === surface ? "単語" : "よみ")).join("と")}を入力してください` : "";
-    empty[0]?.focus();
-    return !empty.length;
+    category.mark(Boolean(wrong));
+    const names = empty.map((input) => (input === surface ? "単語" : "よみ")).join("と");
+    missing.textContent = [names && `${names}を入力してください`, wrong].filter(Boolean).join("。");
+    (empty[0] ?? (wrong ? category.target() : undefined))?.focus();
+    return !empty.length && !wrong;
   };
-  const value = () => ({ surface: surface.value.trim(), reading: reading.value.trim(), pos: pos.value, tags: tags.value.trim() });
+  const value = () => ({ surface: surface.value.trim(), reading: reading.value.trim(), pos: pos.value, ...category.value() });
   const nodes = [
     field("単語", surface),
     field("よみ", reading, "ひらがな、長音（ー）、中黒（・）。カタカナはひらがなに直ります"),
     field("品詞", pos),
     person,
-    field(tagsLabel, tags, tagsHelp),
-    tagAssist(tags),
+    category.node,
     missing,
   ];
-  return { surface, reading, tags, check, value, nodes };
+  return { surface, reading, category, check, value, nodes };
 }
 
 export interface Options {
@@ -109,8 +117,8 @@ export interface Options {
   via: string;
   /** 投稿用 URL で開いた（下書きから戻した場合を含む）。 */
   linked: boolean;
-  /** 下書きから戻す、全部の語に付けるハッシュタグ。 */
-  shared: string;
+  /** 下書きから戻す、全部の語に付けるカテゴリ。 */
+  shared: Choice;
   changed: (now?: boolean) => void;
 }
 
@@ -120,17 +128,27 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
   let sending = false;
   /** 一度送ろうとしたら、直すたびに問題を数え直す。 */
   let attempted = false;
-  /** 送る前の検査で、ハッシュタグが無かった語。 */
+  /** 送る前の検査で、カテゴリが決まっていなかった語。 */
   let issues = new Set<Draft>();
   /** サーバーが受け付けなかった語と、その理由。 */
   const refused = new Map<Draft, string>();
-  let editing: { draft: Draft; row: HTMLElement; tags: HTMLInputElement; surface: HTMLInputElement } | null = null;
+  let editing: { draft: Draft; row: HTMLElement } | null = null;
   let verify: ReturnType<typeof turnstile> | null = null;
   const editButtons = new Map<Draft, HTMLButtonElement>();
 
   // 全部の語に付ける欄は、ファイルと、投稿用 URL の語にだけ出す
-  const hasCommon = kind === "file" || (linked && drafts.some((d) => !d.tags));
-  const common = h("input", { type: "text", maxLength: 200, autocomplete: "off", value: shared });
+  const hasCommon = kind === "file" || (linked && drafts.some((d) => !d.category));
+  const { categories } = config;
+  const common = categoryField(
+    categories,
+    shared,
+    kind === "file" ? "カテゴリ（読み込んだ語の全部に付ける）" : "カテゴリ（カテゴリの無い語に付ける）",
+    "選んでください",
+    "語ごとに変えるときは、一覧の「直す」で選びます",
+  );
+  /** この語に使う指定。語で選んでいなければ、全部の語に付ける欄のもの。 */
+  const choiceOf = (draft: Draft): Choice => (draft.category || !hasCommon ? draft : common.value());
+  const problemOf = (draft: Draft) => choiceProblem(categories, choiceOf(draft));
 
   const list = h("ul", { class: "list drafts" });
   const none = h("p", {}, "条件に合う語はありません。絞り込みを変えてください。");
@@ -206,20 +224,20 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
   const jump = (text: string, go: () => void) => h("button", { type: "button", class: "button small", onclick: go }, text);
 
   const validate = () => {
-    const tags = hasCommon ? splitTags(common.value) : [];
     const chosen = drafts.filter((d) => d.selected);
-    const found = new Set(tags.length ? [] : chosen.filter((d) => !splitTags(d.tags).length));
+    const found = new Set(chosen.filter(problemOf));
     const general: { text: string; go: () => void }[] = [];
     if (!chosen.length) general.push({ text: "送る語がありません。一覧で送る語を選んでください", go: () => search.focus() });
     else if (chosen.length > config.max_batch)
       general.push({ text: `1 回に送れるのは ${num(config.max_batch)} 語までです（今は ${num(chosen.length)} 語）。選ぶ語を減らしてください`, go: () => search.focus() });
     if (!agree.checked) general.push({ text: "同意事項を読んで、「上の内容に同意します」にチェックを入れてください", go: () => agree.focus() });
     if (!verify?.token()) general.push({ text: "人の操作の確認が終わってから、もう一度送ってください", go: () => widget.scrollIntoView({ block: "center" }) });
-    return { tags, chosen, found, general };
+    return { chosen, found, general };
   };
 
   const showSummary = (general: { text: string; go: () => void }[]) => {
     const marked = [...issues];
+    common.mark(hasCommon && marked.some((d) => !d.category));
     const total = general.length + (marked.length ? 1 : 0);
     message.className = total ? "summary error" : "summary";
     if (!total) return message.replaceChildren();
@@ -234,12 +252,12 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
               "li",
               {},
               // 全部の語に付ける欄があれば、そこに入れるだけで直る。語ごとの入口は出さない
-              `${num(marked.length)} 語にハッシュタグがありません。${hasCommon ? "全部の語に付ける欄に入れてください" : "語ごとの「直す」で付けてください"}`,
+              `${num(marked.length)} 語のカテゴリが決まっていません。${hasCommon ? `全部の語に付ける欄を直してください（${problemOf(marked[0]!)}）` : "語ごとの「直す」で選んでください"}`,
               h(
                 "div",
                 { class: "row" },
                 hasCommon
-                  ? jump("全部の語に付ける欄へ", () => common.focus())
+                  ? jump("全部の語に付ける欄へ", () => common.target().focus())
                   : [
                       ...marked.slice(0, SHOWN_ISSUES).map((draft) => jump(`「${draft.surface}」を直す`, () => fix(draft))),
                       marked.length > SHOWN_ISSUES ? h("span", {}, "ほかの語は、絞り込みの「問題のある語」で見られます") : null,
@@ -266,8 +284,8 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
     refresh();
   };
 
-  const open = (draft: Draft, focus: "surface" | "tags" = "surface") => {
-    const fields = wordFields(draft, "この語のハッシュタグ", "空白か読点で区切って複数指定できます");
+  const open = (draft: Draft, focus: "surface" | "category" = "surface") => {
+    const fields = wordFields(categories, draft, "この語のカテゴリ", !hasCommon);
     const close = () => {
       editing = null;
       draw();
@@ -290,16 +308,16 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
       fields.nodes,
       h("div", { class: "row" }, h("button", { type: "submit", class: "button primary" }, "決定"), h("button", { type: "button", class: "button", onclick: close }, "やめる")),
     );
-    editing = { draft, row: h("li", { class: "word editing" }, form), tags: fields.tags, surface: fields.surface };
+    editing = { draft, row: h("li", { class: "word editing" }, form) };
     draw();
-    editing[focus].focus();
+    (focus === "category" ? fields.category.target() : fields.surface).focus();
   };
 
-  /** 問題のある語を見える頁に出して、ハッシュタグの欄へ移る。 */
+  /** 問題のある語を見える頁に出して、カテゴリの欄へ移る。 */
   const fix = (draft: Draft) => {
     showAll();
     page = Math.floor(drafts.indexOf(draft) / PAGE);
-    open(draft, "tags");
+    open(draft, "category");
   };
 
   const remove = (draft: Draft) => {
@@ -323,8 +341,8 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
       count(matches().length);
       touched();
     });
-    const tags = splitTags(draft.tags);
-    const problem = refused.get(draft) ?? (issues.has(draft) && !hasCommon ? "ハッシュタグがありません" : null);
+    const own = draft.category === OTHER ? `その他（希望: ${requestName(draft.request)}）` : draft.category && categoryName(categories, draft.category);
+    const problem = refused.get(draft) ?? (issues.has(draft) && !hasCommon ? problemOf(draft) : null);
     const edit = h("button", { type: "button", class: "button small", onclick: () => open(draft) }, "直す");
     edit.setAttribute("aria-label", `${draft.surface} を直す`);
     editButtons.set(draft, edit);
@@ -342,7 +360,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
           {},
           `${draft.surface}（${draft.reading}）`,
           h("small", {}, ` ${POS_LABELS[draft.pos] ?? draft.pos}`),
-          tags.length ? h("small", {}, ` ${tags.map((tag) => `#${tag}`).join(" ")}`) : null,
+          own ? h("small", {}, ` ${own}`) : null,
         ),
       ),
       h("span", { class: "row" }, edit, drop),
@@ -446,7 +464,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
     waiting = setTimeout(narrow, 200) as unknown as number;
   });
   only.addEventListener("change", narrow);
-  common.addEventListener("input", touched);
+  common.node.addEventListener("input", touched);
   agree.addEventListener("change", () => {
     count(matches().length);
     refresh();
@@ -472,7 +490,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
         // 私的な語が混ざりやすい人名は、最初は選ばない
         const pick = !PERSONAL.has(word.pos) && selected < config.max_batch;
         if (pick) selected++;
-        drafts.push({ ...word, tags: "", selected: pick });
+        drafts.push({ ...word, category: "", request: "", selected: pick });
         fresh++;
       }
       fileStatus.textContent = `${num(fresh)} 語を追加しました${skipped ? `（すでにある ${num(skipped)} 語は足していません）` : ""}`;
@@ -513,7 +531,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
     field("IME から書き出したファイル", file, "ボタンで選ぶか、ここへドラッグします。Microsoft IME・Google 日本語入力・ATOK のテキストに対応します。ファイルは送らず、選んだ語だけを送ります"),
   );
 
-  const adding = wordFields({}, "ハッシュタグ", "この語に付けます。例: 猫。空白か読点で区切って複数指定できます");
+  const adding = wordFields(categories, {}, "カテゴリ", !hasCommon);
   const add = h(
     "form",
     {
@@ -606,7 +624,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
         event.preventDefault();
         if (sending) return;
         attempted = true;
-        const { tags, chosen, found, general } = validate();
+        const { chosen, found, general } = validate();
         issues = found;
         if (general.length || found.size) {
           showAll();
@@ -620,10 +638,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
         }
         showSummary([]);
         const unchosen = drafts.filter((d) => !d.selected);
-        const words = chosen.map((d) => {
-          const own = splitTags(d.tags);
-          return { reading: d.reading, surface: d.surface, pos: d.pos, tags: own.length ? own : tags };
-        });
+        const words = chosen.map((d) => ({ reading: d.reading, surface: d.surface, pos: d.pos, ...payloadOf(choiceOf(d)) }));
         sending = true;
         send.disabled = true;
         send.textContent = "送信中…";
@@ -668,7 +683,8 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
         issues = new Set();
         editing = null;
         page = 0;
-        common.value = fileStatus.textContent = added.textContent = bulkNote.textContent = "";
+        common.set({});
+        fileStatus.textContent = added.textContent = bulkNote.textContent = "";
         notes.replaceChildren();
         release();
         showAll();
@@ -684,6 +700,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
       "ul",
       {},
       h("li", {}, "登録した語を CC0 1.0 で公開します。撤回できず、配布済みのファイルは戻りません"),
+      h("li", {}, "「その他」で送る希望の名前も CC0 1.0 で受け付け、カテゴリの名前や別名として公開することがあります"),
       h("li", {}, "再利用できない辞書から丸写ししていません"),
       h("li", {}, "私人の氏名・住所・電話番号・メールアドレスは含めません（公表されている芸名・著名人の名前は送れます）"),
       h("li", {}, "内容は AI の検査のため外部の AI サービスに送る場合があります"),
@@ -726,21 +743,13 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
     form,
   );
 
-  const commonField = () => [
-    field(
-      kind === "file" ? "ハッシュタグ（読み込んだ語の全部に付ける）" : "ハッシュタグ（ハッシュタグの無い語に付ける）",
-      common,
-      "例: 猫。空白か読点で区切って複数指定できます",
-    ),
-    tagAssist(common),
-  ];
   const source =
     kind === "file"
-      ? [zone, ...exportGuides(), fileStatus, notes, ...commonField()]
+      ? [zone, ...exportGuides(), fileStatus, notes, common.node]
       : [
           linked ? h("p", { class: "warning" }, `投稿用 URL の語を読み込みました（送り元: ${via || "指定なし"}）。内容を確かめてから送ってください。`) : null,
           add,
-          ...(hasCommon ? commonField() : []),
+          hasCommon ? common.node : null,
         ];
   panel.append(
     result,
@@ -754,7 +763,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed }
   return {
     panel,
     shown: draw,
-    shared: () => common.value,
+    shared: common.value,
     /** 下書きを保存できないことを知らせる。 */
     warn: (text: string) => {
       storage.textContent = text;

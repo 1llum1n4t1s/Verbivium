@@ -3,6 +3,7 @@
 use worker::{Context, Env, Method, Request, Response, ScheduleContext, ScheduledEvent, event};
 
 mod auth;
+mod categories;
 mod http;
 mod jobs;
 mod me;
@@ -73,6 +74,18 @@ async fn site_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response
     if req.method() == Method::Get {
         match path {
             ["config"] => {
+                let list = categories::load(&db).await?.list;
+                let categories: Vec<serde_json::Value> = list
+                    .iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "slug": c.slug,
+                            "name": c.name,
+                            "parent": c.parent.map(|p| &list[p].slug),
+                            "aliases": c.aliases.iter().map(|a| &a.slug).collect::<Vec<_>>(),
+                        })
+                    })
+                    .collect();
                 return http::private_json(
                     200,
                     &serde_json::json!({
@@ -81,6 +94,7 @@ async fn site_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response
                         "max_batch": write::MAX_BATCH,
                         "submissions_open": submissions_open(env),
                         "next_check_at": write::next_check(&db).await?,
+                        "categories": categories,
                     }),
                 );
             }

@@ -1,7 +1,7 @@
 // 1 語ずつコピーして iPhone に入れる画面。「登録」は Verbivium への投稿を指すので、ここでは使わない。
 
 import { apiTag, fetchTag, groupLabel, licenseNotes, type Page, sortedGroups, tagPath, type Terms, type Word } from "./browse";
-import { api, copyToClipboard, field, h, hash, link, num } from "./dom";
+import { api, copyToClipboard, field, h, link, num } from "./dom";
 
 const LIMIT = 200;
 
@@ -20,7 +20,7 @@ export async function copy(view: HTMLElement, slug: string) {
   const all = info.groups ?? {};
   const groups = sortedGroups(all);
   const group = groups[0];
-  const title = h("h1", {}, hash(), `${info.name} の辞書を iPhone に入れる`);
+  const title = h("h1", {}, `${info.name} の辞書を iPhone に入れる`);
   if (!group || !all[group]?.word_count) {
     view.append(title, h("p", {}, "コピーできる語はまだありません。"), link(tagPath(info.slug), "辞書に戻る"));
     return;

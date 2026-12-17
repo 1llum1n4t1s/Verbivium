@@ -1,5 +1,7 @@
 // 画面の部品と API の呼び出し。利用者の文字列は必ず文字として入れる（HTML にしない）。
 
+import type { Category } from "./category";
+
 type Child = Node | string | null | undefined | false;
 type Props = Record<string, unknown>;
 
@@ -28,9 +30,6 @@ export function field(label: string, control: HTMLElement, help?: string): HTMLE
 
 export const link = (href: string, text: string, kind = "button") => h("a", { href, class: kind }, text);
 
-/** タグ名の前の「#」。読み上げには含めない。 */
-export const hash = () => h("span", { "aria-hidden": "true" }, "# ");
-
 export const num = (value: number) => value.toLocaleString("ja-JP");
 export const date = (value: string) => new Date(value).toLocaleDateString("ja-JP");
 export const dateTime = (value: string) => new Date(value).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
@@ -41,9 +40,11 @@ const CODES: Record<string, { reason: string; action: string }> = {
   invalid_word: { reason: "よみか単語に、使えない文字や長さがあります", action: "よみはひらがな、長音（ー）、中黒（・）だけにして、登録し直してください" },
   invalid_reading: { reason: "よみが単語の読み方に合いません", action: "よみを直して、登録し直してください" },
   invalid_pos: { reason: "品詞が語に合いません", action: "品詞を直して、登録し直してください" },
-  inappropriate: { reason: "単語かハッシュタグに、公開できない内容があります", action: "この内容は公開できません" },
-  invalid_tags: { reason: "ハッシュタグの形が正しくありません", action: "32 文字までの文字・数字・-・_ で、1 語に 10 個までにします" },
-  duplicate: { reason: "同じハッシュタグに、すでに同じ語があります", action: "追加の対応は要りません" },
+  inappropriate: { reason: "単語か、カテゴリとの組み合わせに、公開できない内容があります", action: "この内容は公開できません" },
+  invalid_category: { reason: "カテゴリか、希望の名前が使えません", action: "一覧から選び直すか、希望の名前を直して登録し直してください" },
+  // 以前の形式で登録した語にだけ残る
+  invalid_tags: { reason: "カテゴリの指定が正しくありません", action: "カテゴリを選んで、登録し直してください" },
+  duplicate: { reason: "同じカテゴリに、すでに同じ語があります", action: "追加の対応は要りません" },
   hidden: { reason: "この語は非公開になりました", action: "公開が必要なら、内容を直して登録し直してください" },
   verification_failed: { reason: "人の操作の確認が通りませんでした", action: "確認が終わってから、もう一度送ってください" },
   rate_limited: { reason: "短い間に操作が多すぎます", action: "1 分ほど待ってから、もう一度試してください" },
@@ -139,6 +140,7 @@ export interface Config {
   max_batch: number;
   submissions_open: boolean;
   next_check_at: string | null;
+  categories: Category[];
 }
 
 let siteConfig: Promise<Config> | null = null;

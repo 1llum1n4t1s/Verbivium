@@ -147,11 +147,12 @@ async fn detail(db: &D1Database, batch: &str) -> Result<Value> {
         surface: String,
         pos: String,
         tags: String,
+        category_request: Option<String>,
     }
     let mut status = write::status_value(db, batch).await?;
     let contents: Vec<Content> = rows(
         db,
-        "SELECT reading, surface, pos, tags FROM submissions WHERE batch_id = ?1 ORDER BY idx",
+        "SELECT reading, surface, pos, tags, category_request FROM submissions WHERE batch_id = ?1 ORDER BY idx",
         &[text(batch)],
     )
     .await?;
@@ -161,6 +162,7 @@ async fn detail(db: &D1Database, batch: &str) -> Result<Value> {
             item["surface"] = json!(content.surface);
             item["pos"] = json!(content.pos);
             item["tags"] = serde_json::from_str(&content.tags).unwrap_or_else(|_| json!([]));
+            item["category_request"] = json!(content.category_request);
         }
     }
     Ok(status)

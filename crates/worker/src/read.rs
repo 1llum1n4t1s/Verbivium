@@ -74,9 +74,27 @@ struct TagSummary {
     /// 最新の版の語数。版が無ければ 0。
     word_count: i64,
     updated_at: String,
+    /// このカテゴリの語が一緒に入る、上のカテゴリ。
+    #[serde(deserialize_with = "tag_ref")]
+    parent: Option<TagRef>,
 }
 
-const TAG_COLUMNS: &str = "slug, name, description, (SELECT MAX(version) FROM tag_releases r WHERE r.tag_id = t.id) AS latest_version, (SELECT COALESCE(SUM(word_count), 0) FROM release_files f WHERE f.tag_id = t.id AND f.format = 'json' AND f.version = (SELECT MAX(version) FROM tag_releases r WHERE r.tag_id = t.id)) AS word_count, updated_at";
+#[derive(Serialize, Deserialize)]
+struct TagRef {
+    slug: String,
+    name: String,
+}
+
+/// D1 は JSON を文字列で返す。
+fn tag_ref<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> std::result::Result<Option<TagRef>, D::Error> {
+    Option::<String>::deserialize(value)?
+        .map(|json| serde_json::from_str(&json).map_err(serde::de::Error::custom))
+        .transpose()
+}
+
+const TAG_COLUMNS: &str = "slug, name, description, (SELECT MAX(version) FROM tag_releases r WHERE r.tag_id = t.id) AS latest_version, (SELECT COALESCE(SUM(word_count), 0) FROM release_files f WHERE f.tag_id = t.id AND f.format = 'json' AND f.version = (SELECT MAX(version) FROM tag_releases r WHERE r.tag_id = t.id)) AS word_count, updated_at, (SELECT json_object('slug', p.slug, 'name', p.name) FROM tags p WHERE p.id = t.parent_id AND p.status = 'public' AND p.alias_of IS NULL) AS parent";
 
 fn search_query(req: &Request) -> Result<String> {
     let search = query(req, "q")?.unwrap_or_default();
@@ -209,12 +227,19 @@ async fn tag_detail(req: &Request, db: &D1Database, id: i64) -> Result<Response>
         .into_iter()
         .map(|c| (c.license_group, json!({"word_count": c.word_count})))
         .collect();
+    let children: Vec<TagRef> = rows(
+        db,
+        "SELECT slug, name FROM tags WHERE parent_id = ?1 AND status = 'public' AND alias_of IS NULL ORDER BY slug",
+        &[number(id)],
+    )
+    .await?;
     cached_json(
         req,
         300,
         &json!({
             "slug": tag.slug, "name": tag.name, "description": tag.description, "status": "public",
             "latest_version": tag.latest_version, "updated_at": tag.updated_at, "groups": groups,
+            "parent": tag.parent, "children": children,
         }),
     )
 }

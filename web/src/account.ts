@@ -1,7 +1,8 @@
 // Google ログインの欄と、登録した単語の画面。
 
+import { type Category, categoryName } from "./category";
 import { clearDrafts, draftsOf } from "./drafts";
-import { ApiFailure, api, date, dateTime, explain, forgetMe, h, link, loadMe, type Me, num, POS_LABELS, post, statusText } from "./dom";
+import { ApiFailure, api, date, dateTime, explain, forgetMe, h, link, loadConfig, loadMe, type Me, num, POS_LABELS, post, statusText } from "./dom";
 
 export type ReturnTo = "/submit" | "/me";
 
@@ -35,7 +36,7 @@ export function loginPanel(returnTo: ReturnTo, before?: () => void): HTMLElement
     h("ol", {},
       h("li", {}, "Google でログインする"),
       h("li", {}, "IME から書き出したファイルを選ぶか、1 語ずつ入力する"),
-      h("li", {}, "ハッシュタグを付け、同意して送る"),
+      h("li", {}, "カテゴリを選び、同意して送る"),
       h("li", {}, "週 1 回の AI の検査を通った語が公開される"),
     ),
     h("p", {}, "登録した語は CC0 1.0（誰でも条件なしで使える扱い）で公開します。公開した語は撤回できません。"),
@@ -72,9 +73,14 @@ interface Item {
   surface: string;
   pos: string;
   tags: string[];
+  /** 「その他」で送った希望の名前。 */
+  category_request: string | null;
 }
 
-const open = (item: Item) => item.status === "queued" || item.status === "accepted";
+/** 受け付けた slug の表示名。同じカテゴリの別名は 1 つにまとめる。 */
+const namesOf = (categories: Category[], slugs: string[]) => [...new Set(slugs.map((slug) => categoryName(categories, slug)))].join("・");
+
+const open =(item: Item) => item.status === "queued" || item.status === "accepted";
 
 /** 状態の言葉と、印の見た目。色だけに頼らず、言葉と枠線の形でも見分ける。 */
 const BADGES: Record<string, string> = {
@@ -93,8 +99,8 @@ function question(targets: Item[]): string {
   return `次の ${num(targets.length)} 語を取り下げますか？\n${targets.slice(0, SHOWN).map(wordOf).join("\n")}${rest}\n\n取り下げは元に戻せません。配布済みのファイルからは消えません。`;
 }
 
-/** 受付を見分ける見出し。日時・先頭の語・ハッシュタグ・状態ごとの数。 */
-function heading(batch: Batch): (HTMLElement | null)[] {
+/** 受付を見分ける見出し。日時・先頭の語・カテゴリ・状態ごとの数。 */
+function heading(categories: Category[], batch: Batch): (HTMLElement | null)[] {
   const words = batch.words.length ? `「${batch.words.join("」「")}」${batch.total > batch.words.length ? "ほか" : ""}` : "内容は残っていません";
   const counts = ([["検査待ち", batch.queued], ["公開（準備中を含む）", batch.accepted], ["公開しない", batch.rejected], ["取り下げ済み", batch.withdrawn]] as const)
     .filter(([, n]) => n > 0)
@@ -102,15 +108,15 @@ function heading(batch: Batch): (HTMLElement | null)[] {
     .join("・");
   return [
     h("span", { class: "name" }, `${dateTime(batch.created_at)}　${words}`),
-    batch.tags.length ? h("span", { class: "use" }, batch.tags.map((tag) => `#${tag}`).join(" ")) : null,
+    batch.tags.length ? h("span", { class: "use" }, namesOf(categories, batch.tags)) : null,
     h("span", { class: "use" }, `全 ${num(batch.total)} 語: ${counts}`),
   ];
 }
 
 /** 受付 1 件。開いたときに中身を読む。`failed` は操作の失敗を受け持つ。 */
-function batchPanel(batch: Batch, failed: (error: unknown, host: HTMLElement) => void) {
+function batchPanel(categories: Category[], batch: Batch, failed: (error: unknown, host: HTMLElement) => void) {
   const summary = h("summary", {});
-  const showHeading = () => summary.replaceChildren(...heading(batch).filter((node) => node !== null));
+  const showHeading = () => summary.replaceChildren(...heading(categories, batch).filter((node) => node !== null));
   showHeading();
   const body = h("div");
   const path = `/api/site/me/submissions/${encodeURIComponent(batch.batch_id)}`;
@@ -165,8 +171,12 @@ function batchPanel(batch: Batch, failed: (error: unknown, host: HTMLElement) =>
         count();
       });
       return h("li", { class: "word" },
-        h("label", { class: "pick" }, box, h("span", {}, wordOf(item), h("small", {}, ` ${[POS_LABELS[item.pos], ...item.tags.map((tag) => `#${tag}`)].join(" ")}`))),
+        h("label", { class: "pick" }, box, h("span", {}, wordOf(item), h("small", {}, ` ${[POS_LABELS[item.pos], namesOf(categories, item.tags)].join(" ")}`))),
         h("span", { class: `badge ${BADGES[statusText(item)] ?? ""}` }, statusText(item)),
+        // カテゴリが決まるまでは、希望の名前を出す
+        item.category_request && !item.tags.length
+          ? h("p", { class: "help row-note" }, item.status === "queued" ? `カテゴリ決定待ち（希望: ${item.category_request}）` : `希望したカテゴリ: ${item.category_request}`)
+          : null,
         item.code ? h("p", { class: "help row-note" }, explain(item.code)) : null,
       );
     };
@@ -266,10 +276,10 @@ const expired = (error: unknown) => error instanceof ApiFailure && error.status 
 const EXPIRED = "ログインが切れました。もう一度ログインしてください";
 
 /** 受付の一覧。続きは、押すたびに下へ足す。 */
-function batchList(first: Listing, failed: (error: unknown, host: HTMLElement) => void) {
+function batchList(categories: Category[], first: Listing, failed: (error: unknown, host: HTMLElement) => void) {
   if (!first.items.length) return h("p", {}, "まだ登録はありません。");
   let next = first.next;
-  const panels = h("div", {}, first.items.map((batch) => batchPanel(batch, failed)));
+  const panels = h("div", {}, first.items.map((batch) => batchPanel(categories, batch, failed)));
   const message = h("p", { role: "status" });
   const more = h("button", {
     type: "button",
@@ -279,7 +289,7 @@ function batchList(first: Listing, failed: (error: unknown, host: HTMLElement) =
       more.disabled = true;
       try {
         const page = await listing(next!);
-        const added = page.items.map((batch) => batchPanel(batch, failed));
+        const added = page.items.map((batch) => batchPanel(categories, batch, failed));
         panels.append(...added);
         next = page.next;
         more.hidden = !next;
@@ -329,6 +339,7 @@ export async function mypage(view: HTMLElement) {
       content.replaceChildren(h("p", { class: "error", role: "alert" }, EXPIRED), loginPanel("/me"), anonymous());
       return;
     }
+    const { categories } = await loadConfig();
     const message = h("p", { role: "status" });
     // 削除のボタンは画面の下にあるので、失敗はそのすぐ下に出す
     const deleteMessage = h("p", { role: "status" });
@@ -359,7 +370,7 @@ export async function mypage(view: HTMLElement) {
       ),
       message,
       h("h2", {}, "受付の一覧"),
-      batchList(first, failed),
+      batchList(categories, first, failed),
       // 取り下げの近くで押し間違えないように、折りたたみの中に置く
       h("details", { class: "batch account" },
         h("summary", {}, "アカウントの削除"),

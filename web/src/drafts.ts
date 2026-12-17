@@ -1,11 +1,12 @@
 // 未送信の一覧の下書き（このタブの sessionStorage）と、画面を離れる前の確認。
 
-export interface Draft {
+import type { Choice } from "./category";
+
+/** `category` が空なら、全部の語に付けるカテゴリを使う。 */
+export interface Draft extends Choice {
   reading: string;
   surface: string;
   pos: string;
-  /** 空なら、共通のハッシュタグを使う。 */
-  tags: string;
   selected: boolean;
 }
 
@@ -14,7 +15,7 @@ export interface Saved {
   owner: string;
   file: Draft[];
   direct: Draft[];
-  common: { file: string; direct: string };
+  common: { file: Choice; direct: Choice };
   /** 投稿用 URL の送り元。 */
   via: string;
   /** 投稿用 URL から読み込んだ語がある。 */

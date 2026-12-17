@@ -1,10 +1,15 @@
 // 辞書の一覧と詳細（ダウンロードと含まれる語）。
 
-import { ApiFailure, api, date, field, h, hash, link, num, POS_LABELS, reasonText } from "./dom";
+import { pathName } from "./category";
+import { ApiFailure, api, date, field, h, link, num, POS_LABELS, reasonText } from "./dom";
 
+/** API の tag は、画面のカテゴリ。 */
 export interface Tag {
   slug: string;
   name: string;
+  parent: { slug: string; name: string } | null;
+  /** 1 件の取得でだけ返る。 */
+  children?: { slug: string; name: string }[];
   description: string;
   latest_version: number | null;
   word_count?: number;
@@ -82,7 +87,7 @@ export function home(view: HTMLElement) {
           h(
             "a",
             { href: tagPath(tag.slug), class: "button", "data-size": sizeOf(tag.word_count ?? 0) },
-            h("span", {}, hash(), tag.name),
+            h("span", {}, pathName(tag.parent?.name, tag.name)),
             " ",
             // 語がまだない辞書は、語数の降順なので末尾に並ぶ
             h("span", { class: "count" }, tag.word_count ? [`${num(tag.word_count)} 語`, tag.updated_at ? `更新日 ${date(tag.updated_at)}` : ""].filter(Boolean).join("・") : "準備中"),
@@ -93,8 +98,8 @@ export function home(view: HTMLElement) {
             h(
               "div",
               {},
-              h("p", {}, query ? `「${query}」に一致するハッシュタグはありません。` : "まだ辞書がありません。"),
-              query ? h("p", { class: "help" }, "ここで探せるのはハッシュタグ（辞書）の名前で、単語では探せません。単語は、辞書を開いて「含まれる語」で探せます。") : null,
+              h("p", {}, query ? `「${query}」に一致するカテゴリはありません。` : "まだ辞書がありません。"),
+              query ? h("p", { class: "help" }, "ここで探せるのはカテゴリ（辞書）の名前で、単語では探せません。単語は、辞書を開いて「含まれる語」で探せます。") : null,
               h(
                 "div",
                 { class: "row" },
@@ -123,7 +128,7 @@ export function home(view: HTMLElement) {
   };
   view.className = "home wide";
   view.append(
-    h("h1", {}, "ハッシュタグから辞書を探す"),
+    h("h1", {}, "カテゴリから辞書を探す"),
     // 画面の上に固定するので、view の直下に置く
     h(
       "search",
@@ -138,7 +143,7 @@ export function home(view: HTMLElement) {
             show();
           },
         },
-        field("ハッシュタグの名前", input),
+        field("カテゴリの名前", input),
         h("button", { type: "submit", class: "button primary" }, "検索する"),
       ),
     ),
@@ -155,7 +160,7 @@ export async function fetchTag(view: HTMLElement, slug: string): Promise<Tag | n
     if (!(error instanceof ApiFailure) || error.status !== 404) throw error;
     view.append(
       h("h1", { "data-failed": "" }, "この辞書はありません"),
-      h("p", {}, `ハッシュタグ「${slug}」の辞書は、まだないか、公開前です。`),
+      h("p", {}, `カテゴリ「${slug}」の辞書は、まだないか、公開前です。`),
       h("div", { class: "row" }, link("/", "辞書を探す"), link("/submit", "単語を登録する")),
     );
     return null;
@@ -423,12 +428,22 @@ export async function tag(view: HTMLElement, slug: string) {
   const meta = [`${num(total)} 語`, info.updated_at ? `更新日 ${date(info.updated_at)}` : ""].filter(Boolean).join("・");
   const version = info.latest_version;
   const ready = Boolean(version && groups.length);
+  const { parent, children = [] } = info;
   view.append(
-    h("h1", {}, hash(), `${info.name} の辞書`),
+    h("h1", {}, `${info.name} の辞書`),
     // ダウンロードは本文の後ろにあるので、広い画面では移る入口を先に出す（style.css）
     ...(ready ? [link("#download-heading", "ダウンロードへ移る", "button jump")] : []),
+    ...(parent
+      ? [
+          h("p", {}, `${pathName(parent.name, info.name)}。このカテゴリの語は、${parent.name} の辞書にも入ります。`),
+          h("div", { class: "row related" }, link(tagPath(parent.slug), `${parent.name} の辞書を開く`, "button small")),
+        ]
+      : []),
     ...(info.description ? [h("p", {}, info.description)] : []),
     h("p", { class: "help" }, meta),
+    ...(children.length
+      ? [h("div", { class: "row related" }, h("span", { class: "help" }, "含まれるカテゴリ"), children.map((child) => link(tagPath(child.slug), child.name, "button small")))]
+      : []),
   );
   if (!version || !groups.length) {
     view.append(h("p", {}, "配布ファイルはまだありません。語が集まると作ります。"), link("/submit", "単語を登録する"));
