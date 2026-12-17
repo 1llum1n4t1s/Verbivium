@@ -1,322 +1,166 @@
-// 投稿（1 語ずつ・ファイル一括・投稿用 URL）、状態の確認と取り下げ、通報。
+// 投稿（ファイル・1 語ずつ・投稿用 URL）、鍵での状態の確認と取り下げ、通報。
 
-import { api, type Config, copyToClipboard, explain, field, h, link, POS_LABELS, posSelect, post, reasonText, turnstile } from "./dom";
-import { parseFragment, splitTags } from "./fragment";
-import { parseFile } from "./parser";
+import { loginMessage, loginPanel } from "./account";
+import { collector, keyOf } from "./collector";
+import { type Draft, draftsOf, loadDrafts, saveDrafts, setGuard } from "./drafts";
+import { ApiFailure, api, explain, field, forgetMe, h, hash, link, loadConfig, loadMe, num, POS_LABELS, post, statusText, turnstile } from "./dom";
+import { parseFragment } from "./fragment";
 
-interface Draft {
-  reading: string;
-  surface: string;
-  pos: string;
-  /** 空なら、共通のタグを使う。 */
-  tags: string;
-  selected: boolean;
+/** ログインで画面を離れる間、投稿用 URL の語を置いておく場所。 */
+const SAVED_HASH = "verbivium:submit-hash";
+const SAVED_FOR = 30 * 60 * 1000;
+
+function keepHash() {
+  if (location.hash) sessionStorage.setItem(SAVED_HASH, JSON.stringify({ hash: location.hash, at: Date.now() }));
+  else sessionStorage.removeItem(SAVED_HASH);
 }
 
-const PAGE = 100;
-const PERSONAL = new Set(["person", "surname", "given-name"]);
-/** 一覧に出すときの重複の判定。 */
-const keyOf = (word: { reading: string; surface: string; pos: string }) => `${word.reading}\u0000${word.surface}\u0000${word.pos}`;
-const MISSING_TAGS = "タグがありません。この語だけのタグか、共通のタグを入れてください";
-const SHOWN_ISSUES = 5;
+function restoreHash() {
+  const saved = sessionStorage.getItem(SAVED_HASH);
+  if (!saved || location.hash) return;
+  sessionStorage.removeItem(SAVED_HASH);
+  const { hash, at } = JSON.parse(saved) as { hash: string; at: number };
+  if (Date.now() - at < SAVED_FOR) history.replaceState(history.state, "", location.pathname + location.search + hash);
+}
 
 export async function submit(view: HTMLElement) {
-  const config = await api<Config>("/api/site/config");
+  // 別のタブでログインし直した後でも下書きの持ち主を取り違えないように、取り直す
+  forgetMe();
+  const me = await loadMe();
+  const notice = loginMessage();
+  restoreHash();
   const { words: linked, via } = parseFragment(location.hash, POS_LABELS);
-  const drafts: Draft[] = linked.map((word) => ({ ...word, selected: true }));
-  let page = 0;
-  /** 送る前の検査で見つかった、語ごとの問題。 */
-  let issues = new Map<Draft, string>();
-  let verify: ReturnType<typeof turnstile> | null = null;
-
-  const list = h("ul", { class: "list" });
-  const summary = h("p", { role: "status" });
-  const pages = h("div", { class: "row" });
-  const notes = h("div");
-  const fileStatus = h("p", { role: "status" });
-  const empty = h("p", {}, "まだ語がありません。上でファイルを選ぶか、1 語ずつ足してください。");
-  const body = h("div");
-  const send = h("button", { type: "submit", class: "button primary" }, "0 語を送る");
-  const widget = h("div");
-
-  const personal = h(
-    "button",
-    {
-      type: "button",
-      class: "button",
-      onclick: () => {
-        const waiting = drafts.filter((d) => PERSONAL.has(d.pos) && !d.selected);
-        if (!waiting.length || !confirm(`人名 ${waiting.length} 語を選びます。公表されている芸名・著名人の名前だけを送れます。知り合いの名前が混ざっていないか確認してください。`)) return;
-        let room = config.max_batch - drafts.filter((d) => d.selected).length;
-        for (const draft of waiting) if (room-- > 0) draft.selected = true;
-        draw();
-      },
-    },
-    "人名もまとめて選ぶ",
-  );
-
-  const draw = () => {
-    const last = Math.max(0, Math.ceil(drafts.length / PAGE) - 1);
-    page = Math.min(page, last);
-    body.hidden = !drafts.length;
-    empty.hidden = drafts.length > 0;
-    // 人の操作の確認は、送る語ができてから置く（隠れた枠では出せないことがあるため）
-    if (drafts.length && !verify) verify = turnstile(widget, config.turnstile_site_key);
-    list.replaceChildren(
-      ...drafts.slice(page * PAGE, (page + 1) * PAGE).map((draft) => {
-        const box = h("input", { type: "checkbox", checked: draft.selected });
-        box.addEventListener("change", () => {
-          draft.selected = box.checked;
-          count();
-        });
-        const tags = h("input", { type: "text", value: draft.tags, placeholder: "この語だけのタグ" });
-        tags.setAttribute("aria-label", `${draft.surface} のタグ`);
-        const problem = issues.get(draft);
-        let note: HTMLElement | null = null;
-        if (problem) {
-          note = h("p", { class: "error row-note", id: `issue-${crypto.randomUUID()}` }, problem);
-          tags.setAttribute("aria-invalid", "true");
-          tags.setAttribute("aria-describedby", note.id);
-        }
-        tags.addEventListener("input", () => {
-          draft.tags = tags.value;
-          if (note && tags.value.trim()) {
-            issues.delete(draft);
-            tags.removeAttribute("aria-invalid");
-            tags.removeAttribute("aria-describedby");
-            note.remove();
-            note = null;
-          }
-        });
-        return h("li", { class: "word" },
-          h("label", {}, box, ` ${draft.surface}（${draft.reading}）`, h("small", {}, ` ${POS_LABELS[draft.pos]}`)),
-          tags,
-          note,
-        );
-      }),
+  const saved = me.logged_in ? draftsOf(me.user_key) : loadDrafts();
+  if (!me.logged_in) {
+    const waiting = (saved?.file.length ?? 0) + (saved?.direct.length ?? 0);
+    view.append(
+      h("h1", {}, "単語を登録する"),
+      ...(notice ? [notice] : []),
+      ...(linked.length ? [h("p", { class: "warning" }, `投稿用 URL の ${linked.length} 語（送り元: ${via || "指定なし"}）は、ログインの後に表示します。`)] : []),
+      ...(waiting ? [h("p", { class: "warning" }, `下書きの ${num(waiting)} 語は、ログインの後に表示します。`)] : []),
+      loginPanel("/submit", keepHash),
     );
-    const turn = (step: number) => () => {
-      page += step;
-      draw();
-    };
-    pages.replaceChildren(
-      ...(last
-        ? [
-            h("button", { type: "button", class: "button", disabled: page === 0, onclick: turn(-1) }, "前へ"),
-            h("span", {}, `${page + 1} / ${last + 1}`),
-            h("button", { type: "button", class: "button", disabled: page === last, onclick: turn(1) }, "次へ"),
-          ]
-        : []),
-    );
-    count();
-  };
-  const count = () => {
-    const selected = drafts.filter((d) => d.selected).length;
-    summary.textContent = drafts.length ? `${drafts.length} 語のうち ${selected} 語を送ります（1 回 ${config.max_batch} 語まで）` : "";
-    send.textContent = `${selected} 語を送る`;
-    personal.hidden = !drafts.some((d) => PERSONAL.has(d.pos) && !d.selected);
-  };
+    return;
+  }
+  const config = await loadConfig();
+  const file: Draft[] = saved?.file ?? [];
+  const direct: Draft[] = saved?.direct ?? [];
+  const known = new Set(direct.map(keyOf));
+  for (const word of linked) {
+    if (known.has(keyOf(word))) continue;
+    known.add(keyOf(word));
+    direct.push({ ...word, selected: true });
+  }
+  const source = via || saved?.via || "";
+  const fromLink = linked.length > 0 || Boolean(saved?.linked && saved.direct.length);
 
-  const file = h("input", { type: "file", accept: ".txt,text/plain" });
-  file.addEventListener("change", async () => {
-    const chosen = file.files?.[0];
-    if (!chosen) return;
-    try {
-      const parsed = await parseFile(chosen);
-      // 手で足した語は消さず、同じ「読み・単語・品詞」の語は足さない
-      const known = new Set(drafts.map(keyOf));
-      let selected = drafts.filter((d) => d.selected).length;
-      let added = 0;
-      let skipped = 0;
-      for (const word of parsed.words) {
-        if (known.has(keyOf(word))) {
-          skipped++;
-          continue;
-        }
-        known.add(keyOf(word));
-        // 私的な語が混ざりやすい人名は、最初は選ばない
-        const pick = !PERSONAL.has(word.pos) && selected < config.max_batch;
-        if (pick) selected++;
-        drafts.push({ ...word, tags: "", selected: pick });
-        added++;
-      }
-      fileStatus.textContent = `${added} 語を追加しました${skipped ? `（すでにある ${skipped} 語は足していません）` : ""}`;
-      notes.replaceChildren(
-        ...Object.entries(parsed.excluded).map(([reason, n]) => h("p", { class: "help" }, `除いた行: ${reasonText(reason)}（${n}）`)),
-        ...(parsed.duplicates ? [h("p", { class: "help" }, `ファイル内の重複: ${parsed.duplicates}`)] : []),
-      );
-      draw();
-    } catch (error) {
-      fileStatus.textContent = "";
-      notes.replaceChildren(h("p", { class: "error" }, reasonText((error as Error).message)));
-    }
-    file.value = "";
+  let timer = 0;
+  /** 保存できたら true。 */
+  const save = () => {
+    clearTimeout(timer);
+    const [files, typed] = items;
+    const ok = saveDrafts({ owner: me.user_key, file, direct, common: { file: files!.shared(), direct: typed!.shared() }, via: source, linked: fromLink });
+    for (const item of items) item.warn(ok ? "" : "一覧が大きすぎて、下書きを保存できません。この画面を移ったり閉じたりすると、一覧は消えます。");
+    return ok;
+  };
+  /** 打っている間はまとめて保存し、`now` ならすぐ保存する。 */
+  const changed = (now = false) => {
+    clearTimeout(timer);
+    if (now) save();
+    else timer = setTimeout(save, 400) as unknown as number;
+  };
+  const items = [
+    { title: "ファイルから", ...collector({ config, kind: "file", drafts: file, via: "", linked: false, shared: saved?.common.file ?? "", changed }) },
+    { title: "1 語ずつ", ...collector({ config, kind: "direct", drafts: direct, via: source, linked: fromLink, shared: saved?.common.direct ?? "", changed }) },
+  ];
+  const buttons = items.map(({ title, panel }, index) => {
+    const button = h("button", { type: "button", class: "button", role: "tab", id: `tab-${index}`, onclick: () => select(index) }, title);
+    panel.id = `panel-${index}`;
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", button.id);
+    button.setAttribute("aria-controls", panel.id);
+    return button;
   });
-
-  const reading = h("input", { type: "text", maxLength: 100, autocomplete: "off" });
-  const surface = h("input", { type: "text", maxLength: 200, autocomplete: "off" });
-  const pos = posSelect();
-  const add = h("form", {
-    onsubmit: (event: Event) => {
-      event.preventDefault();
-      if (!reading.value.trim() || !surface.value.trim()) return;
-      drafts.push({ reading: reading.value.trim(), surface: surface.value.trim(), pos: pos.value, tags: "", selected: true });
-      reading.value = surface.value = "";
-      page = Math.ceil(drafts.length / PAGE) - 1;
-      draw();
-      reading.focus();
-    },
-  },
-    field("読み", reading, "ひらがな、長音（ー）、中黒（・）"),
-    field("単語", surface),
-    field("品詞", pos),
-    h("button", { type: "submit", class: "button" }, "一覧に足す"),
-  );
-
-  const common = h("input", { type: "text", maxLength: 200 });
-  const agree = h("input", { type: "checkbox", id: "agree" });
-  // 検査で見つかった問題の要約。送るたびに作り直し、そこへフォーカスを移す
-  const message = h("div", { class: "summary", tabIndex: -1 });
-  const result = h("div", { role: "status" });
-  const problems = (heading: string, items: string[], more = "") => {
-    message.className = "summary error";
-    message.replaceChildren(
-      h("p", {}, h("strong", {}, heading)),
-      h("ul", {}, items.map((text) => h("li", {}, text)), more ? h("li", {}, more) : null),
-    );
-    message.focus();
+  const select = (chosen: number) => {
+    items.forEach((item, index) => {
+      const button = buttons[index]!;
+      button.setAttribute("aria-selected", String(index === chosen));
+      button.tabIndex = index === chosen ? 0 : -1;
+      item.panel.hidden = index !== chosen;
+    });
+    items[chosen]!.shown();
   };
-  const copyHost = h("div");
-  const showResult = (done: { batch_id: string; withdraw_token: string; queued: number; rejected: { index: number; code: string }[]; next_check_at: string }) => {
-    const heading = h("h2", { tabIndex: -1 }, "受け付けました");
-    const copied = h("p", { role: "status" });
-    const copyKey = h(
-      "button",
-      {
-        type: "button",
-        class: "button",
-        onclick: async () => {
-          copied.textContent = (await copyToClipboard(done.withdraw_token, copyHost)) ? "鍵をコピーしました" : "";
-        },
-      },
-      "鍵をコピー",
-    );
-    result.replaceChildren(
-      heading,
-      h("p", {}, `${done.queued} 語が検査待ちです。次の検査は ${new Date(done.next_check_at).toLocaleDateString("ja-JP")} の予定です。`),
-      ...(done.rejected.length
-        ? [h("ul", {}, done.rejected.map((r) => h("li", {}, `${r.index + 1} 語目は受け付けられません: `, explain(r.code))))]
-        : []),
-      h("div", { class: "warning" }, h("strong", {}, "この鍵は再表示できません。"), " 取り下げには、受付番号とこの鍵が要ります。この画面を閉じる前に、必ず控えてください。"),
-      field("受付番号", h("input", { readOnly: true, value: done.batch_id })),
-      field("取り下げ用の鍵", h("input", { readOnly: true, value: done.withdraw_token })),
-      h("div", { class: "row" }, copyKey, link("/withdraw", "状態の確認と取り下げ")),
-      copied,
-      copyHost,
-    );
-    heading.focus();
-  };
-  const form = h("form", {
-    onsubmit: async (event: Event) => {
+  const bar = h("div", {
+    class: "tabs",
+    role: "tablist",
+    onkeydown: (event: KeyboardEvent) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
-      const shared = splitTags(common.value);
-      const chosen = drafts.filter((d) => d.selected);
-      const general: string[] = [];
-      const found = new Map<Draft, string>();
-      if (!chosen.length) general.push("送る語がありません");
-      else if (chosen.length > config.max_batch) general.push(`1 回に送れるのは ${config.max_batch} 語までです（今は ${chosen.length} 語）`);
-      for (const draft of chosen) if (!splitTags(draft.tags).length && !shared.length) found.set(draft, MISSING_TAGS);
-      if (!agree.checked) general.push("同意事項を確認してください");
-      if (!verify?.token()) general.push("人の操作の確認が終わるまで待ってください");
-      issues = found;
-      const total = general.length + found.size;
-      if (total) {
-        const marked = [...found.keys()];
-        // 印の付いた最初の語が見える頁へ移る
-        if (marked[0]) page = Math.floor(drafts.indexOf(marked[0]) / PAGE);
-        draw();
-        const lines = marked.slice(0, SHOWN_ISSUES).map((d) => `${d.surface}（${d.reading}）: ${MISSING_TAGS}`);
-        problems(
-          `${total} 件の問題があります`,
-          [...general, ...lines],
-          marked.length > SHOWN_ISSUES ? `ほか ${marked.length - SHOWN_ISSUES} 語にもタグがありません。一覧の印を見てください` : "",
-        );
-        return;
-      }
-      message.replaceChildren();
-      const words = chosen.map(({ reading, surface, pos, tags }) => ({ reading, surface, pos, tags: splitTags(tags).length ? splitTags(tags) : shared }));
-      send.disabled = true;
-      try {
-        const done = await post<{ batch_id: string; withdraw_token: string; queued: number; rejected: { index: number; code: string }[]; next_check_at: string }>(
-          "/api/site/submissions",
-          { words, via, terms_version: config.terms_version, turnstile_token: verify!.token() },
-        );
-        drafts.length = 0;
-        draw();
-        showResult(done);
-      } catch (error) {
-        problems("送れませんでした", [(error as Error).message]);
-      }
-      verify!.reset();
-      send.disabled = false;
+      const next = (buttons.indexOf(event.target as HTMLButtonElement) + 1) % buttons.length;
+      select(next);
+      buttons[next]!.focus();
     },
-  },
-    field("タグ（全部の語に付ける）", common, "語ごとのタグ欄が空の語に付きます。空白か読点で区切って複数指定できます。新しいタグは確認の後に公開されます"),
-    h("ul", {},
-      h("li", {}, "投稿した語を CC0 1.0 で公開します。撤回できず、配布済みのファイルは戻りません"),
-      h("li", {}, "再利用できない辞書から丸写ししていません"),
-      h("li", {}, "私人の氏名・住所・電話番号・メールアドレスは含めません（公表されている芸名・著名人の名前は送れます）"),
-      h("li", {}, "内容は AI の検査のため外部の AI サービスに送る場合があります"),
-    ),
-    h("div", { class: "check" }, agree, h("label", { htmlFor: "agree" }, "上の内容に同意します")),
-    widget,
-    message,
-    send,
-  );
-
-  // 品詞では私人と芸能人を見分けられないので、人名を選ぶのは利用者にする
-  body.append(summary, personal, list, pages, form);
-  view.append(
-    h("h1", {}, "単語を投稿する"),
-    result,
-    h("h2", {}, "1. 語を集める"),
-    h("h3", {}, "ファイルから"),
-    field("IME から書き出したファイル", file, "Microsoft IME・Google 日本語入力・ATOK のテキスト。ファイルは送らず、選んだ語だけを送ります"),
-    fileStatus,
-    notes,
-    h("h3", {}, "1 語ずつ"),
-    add,
-    h("h2", {}, "2. 確認して送る"),
-    empty,
-    body,
-  );
-  draw();
+  }, buttons);
+  bar.setAttribute("aria-label", "語の集め方");
+  view.append(h("h1", {}, "単語を登録する"), ...(notice ? [notice] : []), bar, ...items.map((item) => item.panel));
+  // 投稿用 URL で開いたときや下書きがあるときは、語が入っている方を出す
+  select(linked.length || (!file.length && direct.length) ? 1 : 0);
+  // 出さなかったタブの一覧も描いておく
+  for (const item of items) if (item.panel.hidden) item.shown();
+  if (file.length || direct.length) save();
+  setGuard(() => {
+    // 別の画面に移った後で読み込みが終わったときは、何も聞かない
+    if (!view.isConnected) return null;
+    const total = file.length + direct.length;
+    const ok = save();
+    if (!total) return null;
+    return ok
+      ? `未送信の語が ${num(total)} 語あります。この画面を離れますか？下書きはこのタブに残り、「単語を登録する」に戻ると続きから送れます。`
+      : `未送信の語が ${num(total)} 語あります。下書きを保存できないため、離れると一覧は消えます。離れますか？`;
+  });
 }
-
-const STATUS_LABELS: Record<string, string> = { queued: "検査待ち", accepted: "受け入れ", rejected: "却下", withdrawn: "取り下げ済み" };
 
 export function withdraw(view: HTMLElement) {
   const batch = h("input", { type: "text", required: true, autocomplete: "off" });
   const token = h("input", { type: "password", autocomplete: "off" });
   const output = h("div", { role: "status" });
   const path = () => `/api/v1/submissions/${encodeURIComponent(batch.value.trim())}`;
-  type Status = { items: { index: number; status: string; code?: string }[] };
+  type Status = { items: { index: number; status: string; code?: string; published?: unknown }[] };
   const ask = (text: string, control: HTMLElement) => {
     output.replaceChildren(h("p", { class: "error" }, text));
     control.focus();
   };
-  const run = async (request: () => Promise<Status>) => {
+  const run = async (request: () => Promise<Status>, done = "") => {
+    output.replaceChildren(h("p", { class: "loading" }, "確認中…"));
     try {
       const status = await request();
       output.replaceChildren(
-        h("ul", {}, status.items.map((i) => h("li", {}, `${i.index + 1} 語目: ${STATUS_LABELS[i.status] ?? i.status}`, i.code ? [" ", explain(i.code)] : null))),
+        h("p", {}, done),
+        h("ul", {}, status.items.map((i) => h("li", {}, `${num(i.index + 1)} 語目: ${statusText(i)}${i.code ? `。${explain(i.code)}` : ""}`))),
       );
     } catch (error) {
-      output.replaceChildren(h("p", { class: "error" }, (error as Error).message));
+      if (error instanceof ApiFailure && error.status === 404) {
+        output.replaceChildren(
+          h("p", { class: "error" }, "この受付番号は見つかりませんでした。次を確かめてください。"),
+          h(
+            "ul",
+            {},
+            h("li", {}, "受付番号に、抜けや余分な文字がないか（登録の直後に表示した番号です）"),
+            h("li", {}, "ログインして登録した語ではないか（その場合は「登録した単語」から取り下げます）"),
+          ),
+          link("/me", "登録した単語へ"),
+        );
+      } else if (error instanceof ApiFailure && error.status === 401) {
+        ask("取り下げ用の鍵が違います。写し間違いがないか確かめてください", token);
+      } else {
+        output.replaceChildren(h("p", { class: "error" }, `${(error as Error).message}。時間をおいて、もう一度試してください`));
+      }
     }
   };
   view.append(
-    h("h1", {}, "投稿の確認と取り下げ"),
+    h("h1", {}, "ログインなしで登録した語の取り下げ"),
+    h("p", {}, "登録の直後に受付番号と取り下げ用の鍵を表示した語は、ここで確認して取り下げます。ログインして登録した語は「登録した単語」にあります。"),
+    h("p", {}, link("/me", "登録した単語")),
     h("form", {
       onsubmit: (event: Event) => {
         event.preventDefault();
@@ -333,8 +177,8 @@ export function withdraw(view: HTMLElement) {
           onclick: () => {
             if (!batch.value.trim()) return ask("受付番号を入れてください", batch);
             if (!token.value.trim()) return ask("取り下げ用の鍵を入れてください", token);
-            if (!confirm("この受付の語をすべて取り下げますか？")) return;
-            void run(() => post<Status>(`${path()}/withdraw`, {}, { Authorization: `Bearer ${token.value.trim()}` }));
+            if (!confirm("この受付の語をすべて取り下げますか？\n取り下げは元に戻せません。配布済みのファイルからは消えません。")) return;
+            void run(() => post<Status>(`${path()}/withdraw`, {}, { Authorization: `Bearer ${token.value.trim()}` }), "取り下げました");
           },
         }, "この受付の語をすべて取り下げる"),
       ),
@@ -343,45 +187,103 @@ export function withdraw(view: HTMLElement) {
   );
 }
 
+const REASONS = ["よみが違う", "単語の表記が違う", "個人情報が含まれている", "公開に向かない内容がある", "その他"];
+
 export async function report(view: HTMLElement) {
-  const id = new URLSearchParams(location.search).get("word") ?? "";
-  const config = await api<Config>("/api/site/config");
-  const word = await api<{ reading?: string; surface?: string }>(`/api/v1/words/${encodeURIComponent(id)}`);
-  const reason = h("textarea", { required: true, maxLength: 500, rows: 4 });
+  const query = new URLSearchParams(location.search);
+  const id = query.get("word") ?? "";
+  let word: { reading?: string; surface?: string; tags?: string[] };
+  try {
+    word = await api(`/api/v1/words/${encodeURIComponent(id)}`);
+  } catch (error) {
+    if (!(error instanceof ApiFailure) || error.status !== 404) throw error;
+    view.append(h("h1", { "data-failed": "" }, "この語はありません"), h("p", {}, "取り下げや削除で、なくなった可能性があります。"), link("/", "辞書を探す"));
+    return;
+  }
+  const config = await loadConfig();
+  const tag = query.get("tag") || word.tags?.[0];
+  const back = () => (tag ? h("a", { href: `/tags/${encodeURIComponent(tag)}`, class: "button" }, hash(), `${tag} の辞書へ戻る`) : link("/", "辞書を探す"));
+  const choices = REASONS.map((text) => h("input", { type: "radio", name: "reason", value: text }));
+  const detail = h("textarea", { maxLength: 480, rows: 4 });
   const widget = h("div");
   const verify = turnstile(widget, config.turnstile_site_key);
+  const send = h("button", { type: "submit", class: "button primary" }, "通報する");
   // 成功は通常の表示、失敗は警告の表示にする
-  const done = h("p", { role: "status" });
+  const done = h("div", { role: "status" });
+  // 欄の誤りは欄の直下に出し、それ以外の失敗は送信ボタンの前に出す
   const failed = h("p", { role: "alert", class: "error" });
-  const show = (ok: boolean, text: string) => {
-    done.textContent = ok ? text : "";
-    failed.textContent = ok ? "" : text;
+  const refuse = (text: string) => {
+    failed.textContent = text;
   };
+  const reasonError = h("p", { class: "error", id: "report-reason-error" });
+  const detailError = h("p", { class: "error", id: "report-detail-error" });
+  const detailField = field("くわしい内容（「その他」のときは必須）", detail, "個人情報（氏名・住所・電話番号・メールアドレスなど）は書かないでください");
+  detail.after(detailError);
+  const helpId = detail.getAttribute("aria-describedby")!;
+  const reasonInvalid = (text: string) => {
+    reasonError.textContent = text;
+    for (const input of choices) {
+      if (text) input.setAttribute("aria-describedby", reasonError.id);
+      else input.removeAttribute("aria-describedby");
+    }
+  };
+  const detailInvalid = (text: string) => {
+    detailError.textContent = text;
+    if (text) detail.setAttribute("aria-invalid", "true");
+    else detail.removeAttribute("aria-invalid");
+    detail.setAttribute("aria-describedby", text ? `${detailError.id} ${helpId}` : helpId);
+  };
+  detail.addEventListener("input", () => detailInvalid(""));
+  for (const input of choices)
+    input.addEventListener("change", () => {
+      reasonInvalid("");
+      if (input.value !== "その他") detailInvalid("");
+    });
+  const form = h("form", {
+    onsubmit: async (event: Event) => {
+      event.preventDefault();
+      const choice = choices.find((input) => input.checked)?.value;
+      const text = detail.value.trim();
+      refuse("");
+      if (!choice) {
+        reasonInvalid("理由を 1 つ選んでください");
+        choices[0]!.focus();
+        return;
+      }
+      if (choice === "その他" && !text) {
+        detailInvalid("「その他」を選んだときは、くわしい内容を書いてください");
+        detail.focus();
+        return;
+      }
+      if (!verify.token()) return refuse("人の操作の確認が終わってから、もう一度押してください");
+      send.disabled = true;
+      send.textContent = "送信中…";
+      try {
+        await post("/api/site/reports", { word_id: id, reason: text ? `${choice}: ${text}` : choice, turnstile_token: verify.token() });
+        form.hidden = true;
+        const heading = h("p", { tabIndex: -1 }, h("strong", {}, "通報を受け付けました"));
+        done.replaceChildren(heading);
+        heading.focus();
+      } catch (error) {
+        refuse(`${(error as Error).message}。時間をおいて、もう一度試してください`);
+        verify.reset();
+      }
+      send.disabled = false;
+      send.textContent = "通報する";
+    },
+  },
+    h("fieldset", {}, h("legend", {}, "理由"), choices.map((input) => h("label", { class: "check" }, input, input.value)), reasonError),
+    detailField,
+    h("p", { class: "help" }, "通報した語は、運営者が内容を確認します。通報だけではすぐに消えません。"),
+    widget,
+    failed,
+    send,
+  );
   view.append(
     h("h1", {}, "語を通報する"),
     h("p", { class: "big" }, word.surface ? `${word.surface}（${word.reading}）` : "この語は非公開です"),
-    h("form", {
-      onsubmit: async (event: Event) => {
-        event.preventDefault();
-        if (!verify.token()) {
-          show(false, "人の操作の確認が終わるまで待ってください");
-          return;
-        }
-        try {
-          await post("/api/site/reports", { word_id: id, reason: reason.value, turnstile_token: verify.token() });
-          show(true, "通報を受け付けました");
-          reason.value = "";
-        } catch (error) {
-          show(false, (error as Error).message);
-        }
-        verify.reset();
-      },
-    },
-      field("理由", reason),
-      widget,
-      h("button", { type: "submit", class: "button primary" }, "通報する"),
-      done,
-      failed,
-    ),
+    form,
+    done,
+    h("p", {}, back()),
   );
 }

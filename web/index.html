@@ -3,20 +3,49 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light dark">
-    <title>Verbivium — 辞書を共有する</title>
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#18243a">
+    <title>Verbivium — IME のユーザー辞書を共有する</title>
+    <meta name="description" content="Microsoft IME・Google 日本語入力・ATOK のユーザー辞書を、ハッシュタグから探して無料でダウンロードできます。iPhone には 1 語ずつコピーして入れられます。">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Verbivium">
+    <meta property="og:locale" content="ja_JP">
+    <meta property="og:title" content="Verbivium — IME のユーザー辞書を共有する">
+    <meta property="og:description" content="Microsoft IME・Google 日本語入力・ATOK のユーザー辞書を、ハッシュタグから探して無料でダウンロードできます。">
+    <meta name="twitter:card" content="summary">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/fonts.css">
     <link rel="stylesheet" href="/style.css">
     <script type="module" src="/main.js"></script>
   </head>
   <body>
-    <header>
-      <nav aria-label="主な操作">
-        <a class="button" href="/">Verbivium</a>
-        <a class="button primary" href="/submit">投稿する</a>
-        <a class="button" href="/withdraw">投稿の確認と取り下げ</a>
-      </nav>
-    </header>
-    <main></main>
+    <a class="button skip" href="#main">本文へ移る</a>
+    <!-- 読み上げと Tab の順は、ヘッダー → 本文 → ダウンロードとフッター。左右の置き場所は style.css で決める -->
+    <div class="layout">
+      <header>
+        <a class="button brand" href="/">
+          <span class="brand-mark" aria-hidden="true">V</span>
+          <span class="brand-text"><span class="brand-name">Verbivium</span> <span class="brand-sub">IME のユーザー辞書を共有する</span></span>
+        </a>
+        <nav aria-label="主な操作">
+          <a class="button" href="/">辞書を探す</a>
+          <a class="button primary" href="/submit">単語を登録する</a>
+          <a class="button" href="/me" data-posting hidden>登録した単語</a>
+        </nav>
+        <p class="side-intro">IME のユーザー辞書を、無料でダウンロードできます。</p>
+        <p class="side-count" hidden></p>
+      </header>
+      <main id="main" tabindex="-1"></main>
+      <div class="side-foot">
+        <footer>
+          <nav aria-label="サイトの情報">
+            <a class="button small" href="/terms">利用規約</a>
+            <a class="button small" href="/privacy">プライバシーポリシー</a>
+            <a class="button small" href="mailto:contact@kagayoi.com">お問い合わせ</a>
+          </nav>
+        </footer>
+      </div>
+    </div>
     <noscript>このサイトは JavaScript を使います。</noscript>
   </body>
 </html>
