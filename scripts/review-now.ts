@@ -1,0 +1,22 @@
+// 月曜を待たずに、本番の待ちの投稿を今すぐ検査する。1 回で扱う語数に限りがあるので、待ちが 0 になるか減らなくなるまで繰り返す。
+// 管理用の鍵は secrets.json から読み、画面に出さない。
+const raw = await Bun.file("D:/Dev/Secret/secrets.json").text();
+const token = JSON.parse(raw.replace(/^\uFEFF/, "")).verbivium.admin_token;
+let before = Infinity;
+for (let run = 1; ; run++) {
+  const response = await fetch("https://verbivium.com/api/site/admin/review", {
+    method: "POST",
+    timeout: false, // 検査は数分かかる
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const body = await response.text();
+  if (!response.ok) {
+    console.error(response.status, body);
+    process.exit(1);
+  }
+  const counts = (JSON.parse(body) as { submissions: { status: string; n: number }[] }).submissions;
+  console.log(`${run} 回目: ${counts.map(({ status, n }) => `${status}=${n}`).join(" ")}`);
+  const queued = counts.find(({ status }) => status === "queued")?.n ?? 0;
+  if (queued === 0 || queued >= before) break;
+  before = queued;
+}

@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use verbivium_core::Pos;
 use verbivium_core::release::{FORMAT_NAMES, Group, license_url};
+use verbivium_core::{Pos, tag_search_forms, word_search_forms};
 use worker::{D1Database, Env, Request, Response};
 
 use crate::http::{
@@ -35,7 +35,7 @@ fn group(req: &Request) -> Result<Group> {
     match query(req, "group")? {
         None => Ok(Group::Open),
         Some(value) => Group::parse(&value)
-            .ok_or_else(|| ApiError::invalid("group は open・by-sa・odbl のどれかです")),
+            .ok_or_else(|| ApiError::invalid("group は open・by-sa・odbl・gpl のどれかです")),
     }
 }
 
@@ -56,7 +56,7 @@ pub fn meta(req: &Request) -> Result<Response> {
         &json!({
             "api_version": 1,
             "formats": FORMAT_NAMES,
-            "groups": ["open", "by-sa", "odbl"],
+            "groups": Group::ALL,
             "pos": Pos::ALL,
             "terms_version": TERMS_VERSION,
             "terms_url": "https://verbivium.com/terms",
@@ -71,28 +71,71 @@ struct TagSummary {
     name: String,
     description: String,
     latest_version: Option<i64>,
+    /// 最新の版の語数。版が無ければ 0。
+    word_count: i64,
     updated_at: String,
 }
 
-const TAG_COLUMNS: &str = "slug, name, description, (SELECT MAX(version) FROM tag_releases r WHERE r.tag_id = t.id) AS latest_version, updated_at";
+const TAG_COLUMNS: &str = "slug, name, description, (SELECT MAX(version) FROM tag_releases r WHERE r.tag_id = t.id) AS latest_version, (SELECT COALESCE(SUM(word_count), 0) FROM release_files f WHERE f.tag_id = t.id AND f.format = 'json' AND f.version = (SELECT MAX(version) FROM tag_releases r WHERE r.tag_id = t.id)) AS word_count, updated_at";
 
-pub async fn tags(req: &Request, db: &D1Database) -> Result<Response> {
-    let limit = limit(req)?;
-    let after = match query(req, "cursor")? {
-        Some(cursor) => decode_cursor(&cursor)?,
-        None => String::new(),
-    };
+fn search_query(req: &Request) -> Result<String> {
     let search = query(req, "q")?.unwrap_or_default();
     if search.chars().count() > 50 {
         return Err(ApiError::invalid("q が長すぎます"));
     }
-    let items: Vec<TagSummary> = rows(
-        db,
-        &format!("SELECT {TAG_COLUMNS} FROM tags t WHERE status = 'public' AND alias_of IS NULL AND slug > ?1 AND (?2 = '' OR instr(name, ?2) > 0 OR instr(slug, ?2) > 0) ORDER BY slug LIMIT ?3"),
-        &[text(&after), text(&search), number(limit + 1)],
-    )
-    .await?;
-    cached_json(req, 300, &page(items, limit, |tag| tag.slug.clone()))
+    Ok(search)
+}
+
+/// 公開中のタグで、`?2`（検索語の形の JSON 配列）のどれかを名前か slug に含むもの。
+/// 統合した別名で当たれば、統合先を返す。
+const TAG_MATCH: &str = "status = 'public' AND alias_of IS NULL AND (?2 = '[]' \
+OR EXISTS (SELECT 1 FROM json_each(?2) f WHERE instr(t.slug, f.value) > 0 OR instr(lower(t.name), f.value) > 0) \
+OR t.id IN (SELECT a.alias_of FROM tags a, json_each(?2) f WHERE a.alias_of IS NOT NULL AND (instr(a.slug, f.value) > 0 OR instr(lower(a.name), f.value) > 0)))";
+
+/// `sort=words` の続きの位置。slug に `:` は入らないので、sort 無しの cursor とは取り違えない。
+fn words_cursor(cursor: &str) -> Result<(i64, String)> {
+    let decoded = decode_cursor(cursor)?;
+    decoded
+        .strip_prefix("w:")
+        .and_then(|rest| rest.split_once(':'))
+        .and_then(|(count, slug)| Some((count.parse().ok()?, slug.to_string())))
+        .ok_or_else(|| ApiError::invalid("cursor が正しくありません"))
+}
+
+pub async fn tags(req: &Request, db: &D1Database) -> Result<Response> {
+    let limit = limit(req)?;
+    let forms = json!(tag_search_forms(&search_query(req)?)).to_string();
+    let cursor = query(req, "cursor")?;
+    match query(req, "sort")?.as_deref() {
+        None => {
+            let after = match cursor {
+                Some(cursor) => decode_cursor(&cursor)?,
+                None => String::new(),
+            };
+            let items: Vec<TagSummary> = rows(
+                db,
+                &format!("SELECT {TAG_COLUMNS} FROM tags t WHERE slug > ?1 AND {TAG_MATCH} ORDER BY slug LIMIT ?3"),
+                &[text(&after), text(&forms), number(limit + 1)],
+            )
+            .await?;
+            cached_json(req, 300, &page(items, limit, |tag| tag.slug.clone()))
+        }
+        Some("words") => {
+            let (count, after) = match cursor {
+                Some(cursor) => words_cursor(&cursor)?,
+                None => (i64::from(i32::MAX), String::new()),
+            };
+            let items: Vec<TagSummary> = rows(
+                db,
+                &format!("SELECT * FROM (SELECT {TAG_COLUMNS} FROM tags t WHERE {TAG_MATCH}) WHERE word_count < ?4 OR (word_count = ?4 AND slug > ?1) ORDER BY word_count DESC, slug LIMIT ?3"),
+                &[text(&after), text(&forms), number(limit + 1), number(count)],
+            )
+            .await?;
+            let next = |tag: &TagSummary| format!("w:{}:{}", tag.word_count, tag.slug);
+            cached_json(req, 300, &page(items, limit, next))
+        }
+        Some(_) => Err(ApiError::invalid("sort は words だけです")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -103,36 +146,39 @@ struct TagRow {
 
 enum Found {
     Tag(i64),
-    Moved(String),
+    Moved { id: i64, canonical: String },
 }
 
 async fn find_tag(db: &D1Database, slug: &str) -> Result<Found> {
     let tag: TagRow = row(
         db,
-        "SELECT t.id AS id, c.slug AS canonical FROM tags t LEFT JOIN tags c ON c.id = t.alias_of WHERE t.slug = ?1 AND t.status = 'public'",
+        // 承認前のまま統合した別名も、統合先が公開なら転送する
+        "SELECT t.id AS id, c.slug AS canonical FROM tags t LEFT JOIN tags c ON c.id = t.alias_of WHERE t.slug = ?1 AND (t.status = 'public' OR c.status = 'public')",
         &[text(slug)],
     )
     .await?
     .ok_or_else(ApiError::not_found)?;
     Ok(match tag.canonical {
-        Some(slug) => Found::Moved(slug),
+        Some(canonical) => Found::Moved {
+            id: tag.id,
+            canonical,
+        },
         None => Found::Tag(tag.id),
     })
 }
 
-fn moved(req: &Request, slug: &str, canonical: &str) -> Result<Response> {
+fn moved(req: &Request, canonical: &str) -> Result<Response> {
     let url = req.url()?;
-    let encode = |s: &str| {
-        worker::Url::parse("https://x/").map(|mut u| {
-            u.path_segments_mut().expect("https").push(s);
-            u.path()[1..].to_string()
-        })
-    };
-    let from = encode(slug).map_err(|_| ApiError::not_found())?;
-    let to = encode(canonical).map_err(|_| ApiError::not_found())?;
-    let mut location = url
-        .path()
-        .replacen(&format!("/tags/{from}"), &format!("/tags/{to}"), 1);
+    let mut to = worker::Url::parse("https://x/").map_err(|_| ApiError::not_found())?;
+    to.path_segments_mut()
+        .map_err(|()| ApiError::not_found())?
+        .clear()
+        .push(canonical);
+    // 文字列で置き換えると、`%xx` を小文字で送った要求が自分へ転送される。区切りの位置で置き換える
+    let mut segments: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
+    // ["api", "v1", "tags", slug, ..]
+    *segments.get_mut(3).ok_or_else(ApiError::not_found)? = &to.path()[1..];
+    let mut location = format!("/{}", segments.join("/"));
     if let Some(query) = url.query() {
         location = format!("{location}?{query}");
     }
@@ -344,7 +390,22 @@ struct WordItem {
 }
 
 /// 語を、含む出典のうち最も優先するまとまりに入れる。
-const GROUP_RANK: &str = "CASE s.license_id WHEN 'CC0-1.0' THEN 0 WHEN 'JP-POST' THEN 0 WHEN 'CC-BY-SA-4.0' THEN 1 WHEN 'ODbL-1.0' THEN 2 END";
+const GROUP_RANK: &str = "CASE s.license_id WHEN 'CC0-1.0' THEN 0 WHEN 'JP-POST' THEN 0 WHEN 'CC-BY-SA-4.0' THEN 1 WHEN 'ODbL-1.0' THEN 2 WHEN 'GPL-2.0-only' THEN 3 END";
+
+/// 番号で飛ぶときの、前にある語の数。
+fn offset(req: &Request) -> Result<i64> {
+    let Some(value) = query(req, "offset")? else {
+        return Ok(0);
+    };
+    if query(req, "cursor")?.is_some() {
+        return Err(ApiError::invalid("offset と cursor は同時に指定できません"));
+    }
+    value
+        .parse()
+        .ok()
+        .filter(|n| (0..=10_000_000).contains(n))
+        .ok_or_else(|| ApiError::invalid("offset は 0〜10000000 です"))
+}
 
 async fn words(req: &Request, db: &D1Database, id: i64) -> Result<Response> {
     let group = group(req)?;
@@ -355,17 +416,30 @@ async fn words(req: &Request, db: &D1Database, id: i64) -> Result<Response> {
             .map_err(|_| ApiError::invalid("cursor が正しくありません"))?,
         None => 0,
     };
+    let skip = offset(req)?;
+    let [reading, surface, narrow] = word_search_forms(&search_query(req)?);
+    // CROSS JOIN は結合の順を固定する。語で絞ってから、出典を読む
     let items: Vec<WordItem> = rows(
         db,
         &format!(
             "SELECT w.id AS id, w.reading, w.surface, w.pos FROM word_tags wt \
-             JOIN words w ON w.id = wt.word_id \
-             JOIN word_sources ws ON ws.word_id = w.id AND ws.source_id = wt.source_id AND ws.removed_at IS NULL \
-             JOIN sources s ON s.id = ws.source_id \
+             CROSS JOIN words w ON w.id = wt.word_id \
+             CROSS JOIN word_sources ws ON ws.word_id = w.id AND ws.source_id = wt.source_id AND ws.removed_at IS NULL \
+             CROSS JOIN sources s ON s.id = ws.source_id \
              WHERE wt.tag_id = ?1 AND wt.word_id > ?2 AND wt.removed_at IS NULL AND w.hidden_at IS NULL \
-             GROUP BY wt.word_id HAVING MIN({GROUP_RANK}) = ?3 ORDER BY wt.word_id LIMIT ?4"
+             AND (?6 = '' OR instr(w.reading, ?5) > 0 OR instr(w.surface, ?6) > 0 OR instr(w.surface, ?7) > 0) \
+             GROUP BY wt.word_id HAVING MIN({GROUP_RANK}) = ?3 ORDER BY wt.word_id LIMIT ?4 OFFSET ?8"
         ),
-        &[number(id), number(after), number(group as i64), number(limit + 1)],
+        &[
+            number(id),
+            number(after),
+            number(group as i64),
+            number(limit + 1),
+            text(&reading),
+            text(&surface),
+            text(&narrow),
+            number(skip),
+        ],
     )
     .await?;
     let sources = sources_of_group(db, group).await?;
@@ -405,7 +479,8 @@ pub async fn word(req: &Request, db: &D1Database, id: &str) -> Result<Response> 
     .await?;
     let tags: Vec<Slug> = rows(
         db,
-        "SELECT DISTINCT t.slug FROM word_tags wt JOIN tags t ON t.id = wt.tag_id WHERE wt.word_id = ?1 AND wt.removed_at IS NULL AND t.status = 'public' ORDER BY t.slug",
+        // 統合した別名の行は残っているが、タグとしては統合先だけを示す
+        "SELECT DISTINCT t.slug FROM word_tags wt JOIN tags t ON t.id = wt.tag_id WHERE wt.word_id = ?1 AND wt.removed_at IS NULL AND t.status = 'public' AND t.alias_of IS NULL ORDER BY t.slug",
         &[number(id)],
     )
     .await?;
@@ -459,7 +534,11 @@ pub async fn tag(
     rest: &[&str],
 ) -> Result<Response> {
     let id = match find_tag(db, slug).await? {
-        Found::Moved(canonical) => return moved(req, slug, &canonical),
+        // 版の番号を指定した URL は、統合した後も同じ版とファイルを返す
+        Found::Moved { id, canonical } => match rest {
+            ["releases", version, ..] if version.parse::<i64>().is_ok() => id,
+            _ => return moved(req, &canonical),
+        },
         Found::Tag(id) => id,
     };
     match rest {

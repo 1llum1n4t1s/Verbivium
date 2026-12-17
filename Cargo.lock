@@ -849,6 +849,8 @@ dependencies = [
 name = "verbivium-import"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+ "sha2",
  "verbivium-core",
 ]
 
@@ -865,6 +867,7 @@ name = "verbivium-worker"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "futures-util",
  "getrandom",
  "hmac",
  "serde",

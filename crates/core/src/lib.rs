@@ -1,9 +1,11 @@
 //! Worker・取込バッチ・ブラウザー内の解析で共有する、語の定義と検査。
 //! ここは通信にもファイルにも触れない。
 
+pub mod auth;
 pub mod formats;
 #[cfg(feature = "release")]
 pub mod release;
+pub mod review;
 
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -110,15 +112,53 @@ pub fn widen_kana(text: &str) -> String {
     wide
 }
 
-/// 読みをひらがな・長音・中黒にそろえる。ほかの文字があれば理由を返す。
-pub fn normalize_reading(raw: &str) -> Result<String, &'static str> {
-    let reading: String = widen_kana(raw.trim())
-        .chars()
+/// カタカナをひらがなにする。長音、中黒、ほかの字はそのまま。
+pub fn to_hiragana(text: &str) -> String {
+    text.chars()
         .map(|c| match c {
             '\u{30A1}'..='\u{30F6}' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
             _ => c,
         })
-        .collect();
+        .collect()
+}
+
+/// ひらがなをカタカナにする。
+fn to_katakana(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '\u{3041}'..='\u{3096}' => char::from_u32(c as u32 + 0x60).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
+/// タグの検索語を、名前と slug に当てる形にする。全角半角と大文字小文字をそろえ、
+/// かなはひらがな版とカタカナ版も返す。先頭の # は外す。検索語が残らなければ空。
+pub fn tag_search_forms(query: &str) -> Vec<String> {
+    let folded: String = query.trim().nfkc().flat_map(char::to_lowercase).collect();
+    let folded = folded.trim_start_matches('#').trim();
+    if folded.is_empty() {
+        return Vec::new();
+    }
+    let mut forms = vec![folded.to_string(), to_hiragana(folded), to_katakana(folded)];
+    forms.sort();
+    forms.dedup();
+    forms
+}
+
+/// 語の検索語を、読みに当てる形と、表記に当てる形（入力のままと NFKC）にする。
+pub fn word_search_forms(query: &str) -> [String; 3] {
+    let query = query.trim();
+    [
+        to_hiragana(&widen_kana(query)),
+        query.nfc().collect(),
+        query.nfkc().collect(),
+    ]
+}
+
+/// 読みをひらがな・長音・中黒にそろえる。ほかの文字があれば理由を返す。
+pub fn normalize_reading(raw: &str) -> Result<String, &'static str> {
+    let reading = to_hiragana(&widen_kana(raw.trim()));
     if reading.is_empty() {
         return Err("読みが空です");
     }

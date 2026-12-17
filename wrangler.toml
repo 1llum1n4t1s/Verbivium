@@ -1,6 +1,9 @@
 name = "verbivium"
 main = "crates/worker/build/index.js"
 compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "verbivium.com", custom_domain = true }]
 
 [build]
 command = "worker-build --release"
@@ -9,13 +12,13 @@ cwd = "crates/worker"
 [assets]
 directory = "web/dist"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/files/*"]
+run_worker_first = ["/api/*", "/files/*", "/sitemap.xml"]
 
-# database_id は本番の D1 を作ってから書き換える
+# 本番の D1
 [[d1_databases]]
 binding = "DB"
 database_name = "verbivium"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "aca1a259-062f-4cd4-a280-2793017242f7"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
@@ -24,18 +27,29 @@ bucket_name = "verbivium-files"
 
 [[ratelimits]]
 name = "READ_LIMIT"
-namespace_id = "1001"
+namespace_id = "43001"
 simple = { limit = 300, period = 60 }
 
 [[ratelimits]]
 name = "WRITE_LIMIT"
-namespace_id = "1002"
+namespace_id = "43002"
 simple = { limit = 10, period = 60 }
 
 [triggers]
-crons = ["*/5 * * * *", "0 0 * * MON"]
+crons = ["*/5 * * * *", "*/15 * * * *", "0 0 * * MON"]
 
 [vars]
 FILES_BASE_URL = "https://files.verbivium.com"
-TURNSTILE_SITE_KEY = ""
-AI_CHECK = "off"
+TURNSTILE_SITE_KEY = "0x4AAAAAAGzftKdBRMpK6cQk"
+# 投稿の検査（月曜を区切りに週 1 回）。"nuntius" は AI で判定する（鍵は secret の NUNTIUS_SERVICE_KEY）。"accept" は手元の確認用
+AI_CHECK = "nuntius"
+NUNTIUS_BASE_URL = "https://nuntius.kagayoi.com/v1/verbivium"
+# "on" のときだけ投稿を受け付ける
+SUBMISSIONS = "on"
+
+# 呼び出しの記録には IP アドレスが入るので残さない
+[observability]
+enabled = true
+
+[observability.logs]
+invocation_logs = false

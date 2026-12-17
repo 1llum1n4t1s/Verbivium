@@ -2,9 +2,13 @@
 
 use worker::{Context, Env, Method, Request, Response, ScheduleContext, ScheduledEvent, event};
 
+mod auth;
 mod http;
 mod jobs;
+mod me;
+mod nuntius;
 mod read;
+mod sitemap;
 mod write;
 
 use http::{ApiError, Result, percent_decode, problem, response};
@@ -50,22 +54,43 @@ async fn public_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Respon
     }
 }
 
+/// 投稿を受け付けるか。検査の仕組みが無いうちは閉じておく。
+fn submissions_open(env: &Env) -> bool {
+    env.var("SUBMISSIONS").is_ok_and(|v| v.to_string() == "on")
+}
+
 /// 自サイトの画面と管理用。互換は約束しない。
 async fn site_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response> {
+    // 失敗を自分で画面の遷移にするので、他より先に分ける
+    if path == ["auth", "google", "callback"] && req.method() == Method::Get {
+        return auth::callback(&req, env).await;
+    }
     let db = env.d1("DB")?;
     if let ["admin", rest @ ..] = path {
         throttle(env, "WRITE_LIMIT", write::source_hash(&req, env)?).await?;
-        return write::admin(&req, env, &db, rest).await;
+        return write::admin(&mut req, env, &db, rest).await;
     }
-    if path == ["config"] && req.method() == Method::Get {
-        return http::private_json(
-            200,
-            &serde_json::json!({
-                "turnstile_site_key": env.var("TURNSTILE_SITE_KEY")?.to_string(),
-                "terms_version": write::TERMS_VERSION,
-                "max_batch": write::MAX_BATCH,
-            }),
-        );
+    if req.method() == Method::Get {
+        match path {
+            ["config"] => {
+                return http::private_json(
+                    200,
+                    &serde_json::json!({
+                        "turnstile_site_key": env.var("TURNSTILE_SITE_KEY")?.to_string(),
+                        "terms_version": write::TERMS_VERSION,
+                        "max_batch": write::MAX_BATCH,
+                        "submissions_open": submissions_open(env),
+                        "next_check_at": write::next_check(&db).await?,
+                    }),
+                );
+            }
+            ["auth", "google", "start"] => return auth::start(&req, env),
+            ["me", rest @ ..] => {
+                throttle(env, "READ_LIMIT", write::source_hash(&req, env)?).await?;
+                return me::get(&req, &db, rest).await;
+            }
+            _ => {}
+        }
     }
     if req.method() != Method::Post {
         return Err(ApiError::not_found());
@@ -80,10 +105,25 @@ async fn site_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response
     }
     throttle(env, "WRITE_LIMIT", write::source_hash(&req, env)?).await?;
     match path {
-        ["submissions"] => write::submit(&mut req, env, &db).await,
+        ["submissions"] if submissions_open(env) => write::submit(&mut req, env, &db).await,
+        ["submissions"] => Err(ApiError::new(503, "unavailable", "投稿は準備中です")),
         ["reports"] => write::report(&mut req, env, &db).await,
+        ["auth", "logout"] => auth::logout(&req, &db).await,
+        ["me", "submissions", batch, "withdraw"] => me::withdraw(&mut req, &db, batch).await,
+        ["me", "delete"] => me::delete(&req, &db).await,
         _ => Err(ApiError::not_found()),
     }
+}
+
+async fn limited_sitemap(req: &Request, env: &Env) -> Result<Response> {
+    throttle(env, "READ_LIMIT", write::source_hash(req, env)?).await?;
+    sitemap::sitemap(env).await
+}
+
+/// 配布ファイルを Worker 経由で返すか。`FILES_BASE_URL` が自サイトのパスのときだけ。
+fn serves_files(env: &Env) -> bool {
+    env.var("FILES_BASE_URL")
+        .is_ok_and(|v| v.to_string().starts_with('/'))
 }
 
 /// 手元の確認用。本番の配布ファイルは R2 のカスタムドメインから直接配る。
@@ -139,7 +179,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> worker::Result<Response
     let result = match segments.as_slice() {
         ["api", "v1", rest @ ..] => public_api(req, &env, rest).await,
         ["api", "site", rest @ ..] => site_api(req, &env, rest).await,
-        ["files", rest @ ..] => file(&env, rest).await,
+        ["files", rest @ ..] if serves_files(&env) => file(&env, rest).await,
+        ["sitemap.xml"] => limited_sitemap(&req, &env).await,
         _ => Err(ApiError::not_found()),
     };
     let response = match result {
@@ -155,8 +196,11 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> worker::Result<Response
 
 #[event(scheduled)]
 async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
-    let result = if event.cron() == jobs::WEEKLY {
-        jobs::weekly(&env).await
+    let cron = event.cron();
+    let result = if cron == jobs::WEEKLY {
+        jobs::cleanup(&env).await
+    } else if cron == jobs::REVIEW {
+        jobs::review(&env, true).await
     } else {
         jobs::releases(&env).await
     };
