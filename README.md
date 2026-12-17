@@ -1,6 +1,16 @@
 # Verbivium
 
-IME のユーザー辞書を共有するサービス。設計は [DESIGN.md](DESIGN.md)。
+IME のユーザー辞書を共有するサービス。設計は [DESIGN.md](DESIGN.md)、変更は [CHANGELOG.md](CHANGELOG.md)。
+
+## 使う
+
+[verbivium.com](https://verbivium.com/) で使う。インストールは要らない。
+
+- 辞書を入れる: カテゴリを開き、使っている IME の形式（Microsoft IME・Google 日本語入力・ATOK）の ZIP をダウンロードして、画面の手順で取り込む。iPhone・iPad では 1 語ずつコピーする画面を使う。ログインは要らない。
+- 単語を登録する: Google でログインし、1 語ずつ入力するか、IME から書き出したファイルを読み込む。語は CC0 1.0 で公開される。反映は週 1 回の検査の後。
+- アプリから使う: 読み取りの API は `https://verbivium.com/api/v1/`（[契約](docs/design/public-api.md)、[エンドポイント](docs/design/api-endpoints.md)）。
+
+ライセンスは語のまとまりごとに違う。ZIP の `LICENSE.txt` と `SOURCES.txt` を見る。
 
 ## 構成
 
@@ -18,13 +28,7 @@ IME のユーザー辞書を共有するサービス。設計は [DESIGN.md](DES
 
 ```powershell
 bun install
-```
-
-```powershell
 bun run build
-```
-
-```powershell
 bun run db:local
 ```
 
@@ -115,17 +119,11 @@ node_modules/.bin/wrangler.exe d1 execute verbivium --remote --file data/dmime/i
 
 ```powershell
 cargo test
-```
-
-```powershell
 cargo build -p verbivium-import --release; bun test
-```
-
-```powershell
 bun run check
 ```
 
-通しの確認 `tests/e2e.ts` は、空の状態置き場を使う。`data/jp-post/import-13.sql`（下の「郵便番号の取込」）を先に作る。偽の Google はテストの中で立てる。
+通しの確認 `tests/e2e.ts` は、空の状態置き場を使う。`data/jp-post/import-13.sql`（上の「郵便番号の取込」）を先に作る。偽の Google はテストの中で立てる。
 
 ```powershell
 $state = Join-Path $env:TEMP verbivium-e2e-state
@@ -190,65 +188,12 @@ node_modules/.bin/wrangler.exe secret put GOOGLE_CLIENT_SECRET
 ```
 
 ```powershell
-bun run build
-```
-
-```powershell
-node_modules/.bin/wrangler.exe d1 migrations apply verbivium --remote
-```
-
-```powershell
-node_modules/.bin/wrangler.exe deploy
+bun run build && node_modules/.bin/wrangler.exe d1 migrations apply verbivium --remote && node_modules/.bin/wrangler.exe deploy
 ```
 
 郵便番号の取込は、上の手順の `--local` を `--remote` にする。
 
-カテゴリ方式（`migrations/0004_categories.sql`）を反映するときは、次を守る。
-
-- 移行と配信の間は投稿しない。古い Worker が、自由入力のハッシュタグのまま受け付けてしまう。
-- 配信の後に、FF14 の親、カテゴリの一覧、公開していない slug を持つ待ちの語が無いこと（3 つ目は 0 件）を確かめる。
-
-```powershell
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "SELECT t.slug, p.slug AS parent FROM tags t JOIN tags p ON p.id = t.parent_id WHERE t.slug = 'ff14'"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "SELECT slug, name, status, alias_of, parent_id, created_by FROM tags ORDER BY slug"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "SELECT DISTINCT j.value FROM submissions s, json_each(s.tags) j WHERE s.status = 'queued' AND NOT EXISTS (SELECT 1 FROM tags t JOIN tags c ON c.id = COALESCE(t.alias_of, t.id) WHERE t.slug = j.value AND c.status = 'public')"
-```
-
-3 つ目が 0 件でないときは、移行と配信の間に、古い Worker が一覧に無いタグで語を受け付けている。そのままでは検査されないので、次の 3 つを順に流す。1 つ目は、公開カテゴリの slug もある語から、それ以外の slug を外す。2 つ目は、希望の名前にできない slug（21 文字以上か予約語）の語を却下する。3 つ目は、残りの最初の slug を希望の名前に移し、「その他」と同じ判定に乗せる。流した後に、上の 3 つ目で 0 件になることを確かめる。
-
-```powershell
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE submissions SET tags = (SELECT json_group_array(j.value) FROM json_each(submissions.tags) j WHERE EXISTS (SELECT 1 FROM tags t JOIN tags c ON c.id = COALESCE(t.alias_of, t.id) WHERE t.slug = j.value AND c.status = 'public')) WHERE status = 'queued' AND EXISTS (SELECT 1 FROM json_each(submissions.tags) j JOIN tags t ON t.slug = j.value JOIN tags c ON c.id = COALESCE(t.alias_of, t.id) WHERE c.status = 'public') AND EXISTS (SELECT 1 FROM json_each(submissions.tags) j WHERE NOT EXISTS (SELECT 1 FROM tags t JOIN tags c ON c.id = COALESCE(t.alias_of, t.id) WHERE t.slug = j.value AND c.status = 'public'))"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE submissions SET status = 'rejected', reject_code = 'invalid_category', checked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status = 'queued' AND tags <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(submissions.tags) j JOIN tags t ON t.slug = j.value JOIN tags c ON c.id = COALESCE(t.alias_of, t.id) WHERE c.status = 'public') AND (length(json_extract(tags, '$[0]')) > 20 OR json_extract(tags, '$[0]') IN ('その他', 'そのた', 'ソノタ', '未分類', 'なし', 'ナシ', 'other', 'misc', 'none'))"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE submissions SET category_request = json_extract(tags, '$[0]'), tags = '[]', check_result = NULL WHERE status = 'queued' AND tags <> '[]' AND NOT EXISTS (SELECT 1 FROM json_each(submissions.tags) j JOIN tags t ON t.slug = j.value JOIN tags c ON c.id = COALESCE(t.alias_of, t.id) WHERE c.status = 'public')"
-```
-
-### カテゴリ方式より前の版に配信を戻すとき
-
-投稿を `off` にしても、15 分ごとの検査は動き続ける。古い Worker は、カテゴリの決定待ち（`tags` が `[]`）の語を「カテゴリなし」のまま受け入れ、子の語の取り下げで親の辞書の行を消さない。次の順で戻す。
-
-1. 戻すコミットの `wrangler.toml` で、`SUBMISSIONS` を `off`、`AI_CHECK` を `review` にする（`nuntius` と `accept` 以外の値なら、検査は何もしない）。`wrangler rollback` は、前の版の `AI_CHECK = "nuntius"` ごと戻すので使わない。
-2. 配信の前に、決定待ちの語を保留に退避する。
-
-```powershell
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE submissions SET status = 'held' WHERE status = 'queued' AND tags = '[]'"
-```
-
-3. 戻すコミットで `bun run build` と `wrangler deploy` を行う。
-4. 子のカテゴリに受け入れた語がある場合は、戻した後の取り下げで親の辞書に行が残る。次を流すと、残った行を消し、取り下げた語の希望の名前も消す。何度流してもよいので、取り下げがあるたびと、新しい版を配信し直した後に流す。
-
-```powershell
-$orphaned = "word_tags.source_id = 1 AND word_tags.removed_at IS NULL AND EXISTS (SELECT 1 FROM tags c JOIN word_tags child ON child.tag_id = c.id WHERE c.parent_id = word_tags.tag_id AND child.word_id = word_tags.word_id AND child.source_id = 1 AND child.removed_reason = 'withdrawn') AND NOT EXISTS (SELECT 1 FROM submissions s, json_each(s.tags) j JOIN tags g ON g.slug = j.value WHERE s.word_id = word_tags.word_id AND s.status = 'accepted' AND word_tags.tag_id IN (COALESCE(g.alias_of, g.id), (SELECT p.parent_id FROM tags p WHERE p.id = COALESCE(g.alias_of, g.id))))"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE tags SET dirty = dirty + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id IN (SELECT tag_id FROM word_tags WHERE $orphaned)"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE word_tags SET removed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), removed_reason = 'withdrawn' WHERE $orphaned"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE word_sources SET removed_at = strftime('%Y-%m-%dT%H:%M:%SZ','now'), removed_reason = 'withdrawn' WHERE source_id = 1 AND removed_at IS NULL AND word_id IN (SELECT word_id FROM word_tags WHERE removed_reason = 'withdrawn') AND NOT EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = word_sources.word_id AND wt.source_id = 1 AND wt.removed_at IS NULL) AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.word_id = word_sources.word_id AND s.status = 'accepted')"
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE submissions SET category_request = NULL WHERE status = 'withdrawn' AND category_request IS NOT NULL"
-```
-
-新しい版を配信し直したら、2 で退避した語を待ちに戻す。
-
-```powershell
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE submissions SET status = 'queued' WHERE status = 'held' AND tags = '[]' AND category_request IS NOT NULL AND COALESCE(json_extract(check_result, '$.v'), '') <> 'category_failed'"
-```
+カテゴリ方式（`migrations/0004_categories.sql`）を反映するときは [移行の手順](docs/agents/category-migration.md)、それより前の版に配信を戻すときは [巻き戻しの手順](docs/agents/category-rollback.md) に従う。
 
 ## 資源と運用
 
@@ -256,7 +201,7 @@ node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE s
 
 投稿は `SUBMISSIONS=on` で受け付けている。閉じるときは `off` にして配信する。
 
-同じ意味のカテゴリは、管理 API `POST /api/site/admin/tags/{slug}/alias`（本文 `{"to": "<slug>"}`、`Authorization: Bearer <ADMIN_TOKEN>`、`Content-Type: application/json`）で別名にする。元のカテゴリの行は残る。子のあるカテゴリと、親の違うカテゴリどうしは統合できない。条件と戻し方は DESIGN.md 5 章。
+同じ意味のカテゴリは、管理 API `POST /api/site/admin/tags/{slug}/alias`（本文 `{"to": "<slug>"}`、`Authorization: Bearer <ADMIN_TOKEN>`、`Content-Type: application/json`）で別名にする。元のカテゴリの行は残る。子のあるカテゴリと、親の違うカテゴリどうしは統合できない。条件と戻し方は [設計](docs/design/accounts-and-moderation.md)。
 
 - AI チェックは Nuntius で行う（`AI_CHECK=nuntius`）。本番で `accept`（全部受け入れる手元用）にしない。Nuntius 側の登録は `scripts/register-nuntius.sql`、鍵は secret の `NUNTIUS_SERVICE_KEY`（正本は `secrets.json` の `verbivium.nuntius_service_key`）
 - 利用規約とプライバシーポリシー（`web/src/legal.ts`）の文面は、法的な確認を受けていない。投稿の条件を変えたら `TERMS_VERSION` も直す
