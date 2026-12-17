@@ -106,7 +106,7 @@ impl Nuntius {
             "system": system,
             "messages": [{ "role": "user", "content": message }],
             "maxTokens": MAX_TOKENS,
-            "effort": "medium",
+            "effort": "high",
             "stream": false,
         });
         let mut result = post::<Reply>(&url, Some(&self.token), &body).await?;
