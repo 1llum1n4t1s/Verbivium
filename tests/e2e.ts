@@ -67,7 +67,7 @@ await cron("*/5 * * * *");
 const tags = await call("/api/v1/tags?limit=200");
 const place = tags.body.items?.find((t: any) => t.slug === "地名");
 check("タグ一覧", tags.status === 200 && place?.latest_version === 1 && place.word_count > 0 && place.parent === null, tags.body);
-const seeded = ["ff14", "it", "vtuber", "アニメ", "ゲーム", "スポーツ", "医学", "地名", "音楽", "顔文字", "法律", "漫画", "鉄道"].sort();
+const seeded = ["ff14", "it", "vtuber", "アニメ", "ゲーム", "スポーツ", "医学", "地名", "音楽", "顔文字", "法律", "漫画", "鉄道", "人名"].sort();
 check("移行で入るカテゴリ（別名は一覧に出ない）", equal(tags.body.items.map((t: any) => t.slug).sort(), seeded), tags.body.items.map((t: any) => t.slug));
 const config = await call("/api/site/config");
 const category = (slug: string, list: any[] = config.body.categories) => list?.find((c: any) => c.slug === slug);
@@ -78,6 +78,7 @@ check(
     equal(category("漫画")?.aliases, ["マンガ"]) &&
     category("ゲーム")?.parent === null &&
     category("vtuber")?.name === "VTuber" &&
+    category("vtuber")?.parent === "人名" &&
     category("it")?.name === "IT",
   config.body,
 );
