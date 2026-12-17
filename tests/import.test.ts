@@ -28,7 +28,7 @@ test("差分を反映し、繰り返しても変わらず、大きく減った�
   db.run(await Bun.file(join(root, "migrations/0001_init.sql")).text());
   const all = (await Array.fromAsync({ length: 9 }, async (_, i) => i)).map((i) => line(`町${"一二三四五六七八九"[i]}`, `マチ${"アイウエオカキクケ"[i]}`));
   const active = () => db.query("SELECT COUNT(*) AS n FROM word_tags WHERE removed_at IS NULL").get() as { n: number };
-  const dirty = () => db.query("SELECT dirty FROM tags WHERE slug = 'place-13'").get() as { dirty: number };
+  const dirty = () => db.query("SELECT dirty FROM tags WHERE slug = '地名'").get() as { dirty: number };
 
   const first = await sql(all);
   db.run(first);
@@ -52,11 +52,63 @@ test("差分を反映し、繰り返しても変わらず、大きく減った�
   db.run(first);
   expect(active().n).toBe(10);
 
-  // 別の県だけを取り込んでも、前の県は残る
-  db.run(await sql([line("町一", "マチア").replace("13101", "27102").replace("東京都", "大阪府")]));
-  expect(active().n).toBe(12);
+  // 県が違っても同じタグに入る
+  db.run(await sql([...all, line("町一", "マチア").replace("13101", "27102").replace("千代田区", "都島区").replace("チヨダク", "ミヤコジマク")]));
+  expect(db.query("SELECT slug FROM tags").all()).toEqual([{ slug: "地名" }]);
+  expect(active().n).toBe(11);
+});
+
+async function dmime(version: string, rows: string[], digest?: string) {
+  const directory = mkdtempSync(join(tmpdir(), "verbivium-import-"));
+  try {
+    const tsv = ["# 注釈", ...rows, ""].join("\n");
+    const manifest = {
+      schema_version: 1,
+      version,
+      license: "GPL-2.0-only",
+      source_url: `https://example.com/v${version}`,
+      files: [{ name: "DMiME.tsv", sha256: digest ?? new Bun.CryptoHasher("sha256").update(tsv).digest("hex") }],
+    };
+    await Bun.write(join(directory, "manifest.json"), JSON.stringify(manifest));
+    await Bun.write(join(directory, "in.tsv"), tsv);
+    await $`${tool} dmime ${join(directory, "manifest.json")} ${join(directory, "in.tsv")} ${join(directory, "out.sql")}`.quiet();
+    return await Bun.file(join(directory, "out.sql")).text();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test("DMiME は版の表示を書き換え、版が変われば語が同じでもタグを作り直す", async () => {
+  const db = new Database(":memory:");
+  db.run(await Bun.file(join(root, "migrations/0001_init.sql")).text());
+  db.run(await Bun.file(join(root, "migrations/0003_dmime.sql")).text());
+  const rows = Array.from({ length: 10 }, (_, i) => `あるふぁ${i}\tα${i}\t名詞`);
+  const source = () => (db.query("SELECT notice FROM sources WHERE slug = 'dmime'").get() as { notice: string }).notice;
+  const state = () => db.query("SELECT dirty, (SELECT COUNT(*) FROM word_tags WHERE source_id = 3 AND removed_at IS NULL) AS n FROM tags WHERE slug = '医学'").get();
+
+  const first = await dmime("1.2", rows);
+  db.run(first);
+  expect(state()).toEqual({ dirty: 1, n: 10 });
+  const notice = source();
+  expect(notice).toContain("版 1.2（ソース: https://example.com/v1.2 ）");
+  expect(notice).toMatch(/変換日: \d{4}-\d{2}-\d{2}）/);
+  db.run(first);
+  expect(state()).toEqual({ dirty: 1, n: 10 });
+  expect(source()).toBe(notice);
+
+  db.run(await dmime("1.3", rows));
+  expect(state()).toEqual({ dirty: 2, n: 10 });
+  expect(source()).toContain("版 1.3（");
+
+  const broken = await dmime("1.4", rows.slice(0, 1));
+  expect(() => db.run(broken)).toThrow();
+  expect(state()).toEqual({ dirty: 2, n: 10 });
+  expect(source()).toContain("版 1.3（");
+
+  await expect(dmime("1.2", rows, "0".repeat(64))).rejects.toThrow();
 });
 
 test("引数が足りなければ失敗する", async () => {
   expect((await $`${tool}`.nothrow().quiet()).exitCode).toBe(1);
+  expect((await $`${tool} dmime`.nothrow().quiet()).exitCode).toBe(1);
 });

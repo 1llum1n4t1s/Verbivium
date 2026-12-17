@@ -21,21 +21,24 @@ pub enum Group {
     Open,
     BySa,
     Odbl,
+    Gpl,
 }
 
 impl Group {
+    /// 宣言の順。番号（`as i64`）は、Worker の SQL の順位（CASE）と合わせる。
+    pub const ALL: [Group; 4] = [Group::Open, Group::BySa, Group::Odbl, Group::Gpl];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Group::Open => "open",
             Group::BySa => "by-sa",
             Group::Odbl => "odbl",
+            Group::Gpl => "gpl",
         }
     }
 
     pub fn parse(text: &str) -> Option<Group> {
-        [Group::Open, Group::BySa, Group::Odbl]
-            .into_iter()
-            .find(|group| group.as_str() == text)
+        Group::ALL.into_iter().find(|group| group.as_str() == text)
     }
 
     /// 出典のライセンス ID が入るまとまり。知らない ID は配らない。
@@ -44,10 +47,15 @@ impl Group {
             "CC0-1.0" | "JP-POST" => Some(Group::Open),
             "CC-BY-SA-4.0" => Some(Group::BySa),
             "ODbL-1.0" => Some(Group::Odbl),
+            GPL_ID => Some(Group::Gpl),
             _ => None,
         }
     }
 }
+
+const GPL_ID: &str = "GPL-2.0-only";
+/// GPL-2.0 は、配るときに全文を添える（1 条）。DMiME v1.2 の LICENSE と同じ内容。
+const GPL_TEXT: &str = include_str!("../licenses/GPL-2.0.txt");
 
 pub fn license_url(id: &str) -> &'static str {
     match id {
@@ -55,6 +63,7 @@ pub fn license_url(id: &str) -> &'static str {
         "JP-POST" => "https://www.post.japanpost.jp/service/search/zipcode/download/readme.html",
         "CC-BY-SA-4.0" => "https://creativecommons.org/licenses/by-sa/4.0/",
         "ODbL-1.0" => "https://opendatacommons.org/licenses/odbl/1-0/",
+        GPL_ID => "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
         _ => "",
     }
 }
@@ -129,6 +138,9 @@ fn license_text(sources: &[Source]) -> String {
     let mut text = String::from("このファイルに含まれる語のライセンスは、次のとおりです。\r\n\r\n");
     for id in ids {
         text.push_str(&format!("{id}\r\n{}\r\n\r\n", license_url(id)));
+        if id == GPL_ID {
+            text.push_str("全文は、同梱の GPL-2.0.txt です。\r\n\r\n");
+        }
     }
     text
 }
@@ -155,6 +167,10 @@ fn zipped(name: &str, body: &[u8], sources: &[Source]) -> zip::result::ZipResult
     ] {
         zip.start_file(file, options)?;
         zip.write_all(content)?;
+    }
+    if sources.iter().any(|source| source.license_id == GPL_ID) {
+        zip.start_file("GPL-2.0.txt", options)?;
+        zip.write_all(GPL_TEXT.as_bytes())?;
     }
     Ok(zip.finish()?.into_inner())
 }
@@ -187,8 +203,22 @@ fn body(format: &str, tag: &str, version: i64, entries: &[&Entry]) -> (String, V
         "google" => Format::Google,
         "atok" => Format::Atok,
         _ => {
-            let json = serde_json::json!({"format_version": 1, "tag": tag, "version": version, "words": entries});
-            return ("words.json".into(), json.to_string().into_bytes());
+            // 大きいタグでメモリを使い切らないよう、中間の木を作らずに直接書き出す
+            #[derive(Serialize)]
+            struct Words<'a> {
+                format_version: u8,
+                tag: &'a str,
+                version: i64,
+                words: &'a [&'a Entry],
+            }
+            let json = Words {
+                format_version: 1,
+                tag,
+                version,
+                words: entries,
+            };
+            let bytes = serde_json::to_vec(&json).expect("文字列と整数だけなので失敗しない");
+            return ("words.json".into(), bytes);
         }
     };
     let words: Vec<Word> = entries.iter().map(|entry| entry.word.clone()).collect();

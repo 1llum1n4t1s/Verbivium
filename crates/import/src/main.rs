@@ -1,74 +1,28 @@
-//! 日本郵便の郵便番号データ（UTF-8 版の `utf_ken_all.csv`）から、D1 に流す SQL を作る。
+//! 取込元のデータから、D1 に流す SQL を作る。
 //!
-//! `verbivium-import <utf_ken_all.csv> <出力する SQL> [都道府県コード]`
+//! - 日本郵便の郵便番号データ（UTF-8 版の `utf_ken_all.csv`）:
+//!   `verbivium-import <utf_ken_all.csv> <出力する SQL> [都道府県コード]`
+//! - 医学用語辞書 DMiME:
+//!   `verbivium-import dmime <dmime-manifest.json> <DMiME.tsv> <出力する SQL>`
 
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 use verbivium_core::{Pos, Word};
 
+mod dmime;
 mod sql;
 
-const PREFECTURES: [&str; 47] = [
-    "北海道",
-    "青森県",
-    "岩手県",
-    "宮城県",
-    "秋田県",
-    "山形県",
-    "福島県",
-    "茨城県",
-    "栃木県",
-    "群馬県",
-    "埼玉県",
-    "千葉県",
-    "東京都",
-    "神奈川県",
-    "新潟県",
-    "富山県",
-    "石川県",
-    "福井県",
-    "山梨県",
-    "長野県",
-    "岐阜県",
-    "静岡県",
-    "愛知県",
-    "三重県",
-    "滋賀県",
-    "京都府",
-    "大阪府",
-    "兵庫県",
-    "奈良県",
-    "和歌山県",
-    "鳥取県",
-    "島根県",
-    "岡山県",
-    "広島県",
-    "山口県",
-    "徳島県",
-    "香川県",
-    "愛媛県",
-    "高知県",
-    "福岡県",
-    "佐賀県",
-    "長崎県",
-    "熊本県",
-    "大分県",
-    "宮崎県",
-    "鹿児島県",
-    "沖縄県",
-];
-
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Row {
-    /// 都道府県コード（1〜47）。
-    pub prefecture: usize,
-    pub word: Word,
-}
+/// 地名は都道府県で分けず、1 つのタグにまとめる。
+const JP_POST: sql::Target = sql::Target {
+    source: 2,
+    tag: "地名",
+    notice: None,
+};
 
 #[derive(Debug, Default)]
 pub struct Extracted {
-    pub rows: BTreeSet<Row>,
+    pub words: BTreeSet<Word>,
     /// 読みがひらがなにできない町域（数字を含むものなど）の数。
     pub unreadable: usize,
 }
@@ -110,7 +64,7 @@ pub fn extract(csv: &str, only: Option<usize>) -> Result<Extracted, String> {
         for (surface, kana) in names {
             match Word::normalized(kana, surface, Pos::Place) {
                 Ok(word) => {
-                    extracted.rows.insert(Row { prefecture, word });
+                    extracted.words.insert(word);
                 }
                 Err(_) => extracted.unreadable += 1,
             }
@@ -120,6 +74,11 @@ pub fn extract(csv: &str, only: Option<usize>) -> Result<Extracted, String> {
 }
 
 fn run(args: &[String]) -> Result<String, String> {
+    if let [command, rest @ ..] = args
+        && command == "dmime"
+    {
+        return dmime::run(rest);
+    }
     let [input, output, rest @ ..] = args else {
         return Err(
             "使い方: verbivium-import <utf_ken_all.csv> <出力する SQL> [都道府県コード]".into(),
@@ -137,14 +96,14 @@ fn run(args: &[String]) -> Result<String, String> {
     };
     let csv = std::fs::read_to_string(input).map_err(|e| format!("{input} を読めません: {e}"))?;
     let extracted = extract(&csv, only)?;
-    if extracted.rows.is_empty() {
+    if extracted.words.is_empty() {
         return Err("取り込む語がありません".into());
     }
-    std::fs::write(output, sql::generate(&extracted.rows, &PREFECTURES))
+    std::fs::write(output, sql::generate(&extracted.words, &JP_POST))
         .map_err(|e| format!("{output} に書けません: {e}"))?;
     Ok(format!(
         "{} 件（読みを作れず除いた数 {}）",
-        extracted.rows.len(),
+        extracted.words.len(),
         extracted.unreadable
     ))
 }
@@ -187,13 +146,13 @@ mod tests {
         .join("\r\n");
         let extracted = extract(&csv, None).unwrap();
         let surfaces: Vec<&str> = extracted
-            .rows
+            .words
             .iter()
-            .map(|r| r.word.surface.as_str())
+            .map(|word| word.surface.as_str())
             .collect();
         assert_eq!(surfaces, ["大手町", "千代田区", "長い町"]);
         assert_eq!(extracted.unreadable, 1);
-        assert!(extract(&csv, Some(1)).unwrap().rows.is_empty());
+        assert!(extract(&csv, Some(1)).unwrap().words.is_empty());
         assert!(extract("1,2", None).is_err());
         assert!(extract(&line("町", "マチ").replacen("13101", "99999", 1), None).is_err());
     }
