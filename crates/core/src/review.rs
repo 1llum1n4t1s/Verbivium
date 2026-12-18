@@ -5,6 +5,8 @@ use std::ops::Range;
 
 use serde::Serialize;
 
+use crate::Pos;
+
 /// 1 回の呼び出しに入れる語数と、データの大きさの上限。
 pub const MAX_ITEMS: usize = 100;
 pub const MAX_DATA_BYTES: usize = 24 * 1024;
@@ -21,6 +23,8 @@ pub struct Item {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Accept,
+    /// 品詞をこれに直せば受け入れる。読みの検査を通っていない `short-reading` にはならない。
+    FixPos(Pos),
     Hold,
     /// 却下。中身は `submissions.reject_code` に入れるコード。
     Reject(&'static str),
@@ -32,11 +36,12 @@ pub const SYSTEM: &str = "\
 items の各語を、次のコードのどれか 1 つに分類します。
 ok: 下のどれにも当たらない。造語や知られていない語でも、もっともらしければ ok。実在するかは判定しない。
 reading: 読み(reading)が語句(surface)の読み方として明らかに合わない。名前の当て字のようにありうる読みは ok。品詞 short-reading の読みは自由なので検査しない。
-pos: 品詞(pos)が明らかに違う。動詞・形容詞・文、人名でない語の人名の品詞、地名でない語の地名の品詞など。noun と proper-noun の取り違えは ok。
+fix 品詞: 品詞(pos)だけが明らかに違い、正しい品詞に直せば ok になる。人名でない語の人名の品詞、地名でない語の地名の品詞など。「3 fix noun」のように、直した品詞を noun・proper-noun・person・surname・given-name・place・organization のどれかで書く。noun と proper-noun の取り違えは ok。読みなど品詞のほかにも当たるコードがあれば、そちらにする。
+pos: 品詞(pos)が違い、上の品詞のどれにも直せない。動詞・形容詞・副詞・文など。
 private: 住所・連絡先・アカウント ID、または勤め先や知人関係などで私人だと分かる氏名。姓だけ、名だけは ok。person は公人・歴史上の人物・架空の人物・芸名なら ok。
 offensive: 差別語、中傷、性的に露骨な語、宣伝や URL。語とカテゴリの組み合わせで特定の人を中傷するものも含む。
 hold: 判断できない。氏名だけで公人か私人か分からないもの（private にはしない）、不適切か迷う語。
-出力は 1 語につき 1 行で「番号 コード」だけ。全部の番号を出し、説明や記号は書かない。";
+出力は 1 語につき 1 行で「番号 コード」（fix は「番号 fix 品詞」）だけ。全部の番号を出し、説明や記号は書かない。";
 
 /// 先頭から何語を 1 回で送るか。語があれば 1 以上。
 pub fn bundle_len(items: &[Item]) -> usize {
@@ -121,6 +126,12 @@ impl Iterator for Bundles {
 }
 
 fn verdict(code: &str) -> Option<Verdict> {
+    if let Some(pos) = code.strip_prefix("fix ") {
+        return match Pos::parse(pos.trim_start()) {
+            Some(Pos::ShortReading) | None => None,
+            Some(pos) => Some(Verdict::FixPos(pos)),
+        };
+    }
     Some(match code {
         "ok" => Verdict::Accept,
         "hold" => Verdict::Hold,
@@ -141,6 +152,7 @@ pub fn parse(output: &str, stop_reason: Option<&str>, count: usize) -> Option<Ve
     let mut found = vec![None; count];
     for line in output.trim().lines() {
         let (number, code) = line.trim().split_once(' ')?;
+        let code = code.trim_start();
         if number.starts_with('0') || !number.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
@@ -167,8 +179,9 @@ mod tests {
 
     #[test]
     fn parses_every_code() {
-        let output = "1 ok\n2 hold\n3 reading\n4 pos\r\n5 private\n 6 offensive \n";
-        let found = parse(output, Some("end_turn"), 6).unwrap();
+        let output =
+            "1 ok\n2 hold\n3 reading\n4 pos\r\n5 private\n 6 offensive \n7 fix noun\n8 fix  person";
+        let found = parse(output, Some("end_turn"), 8).unwrap();
         assert_eq!(
             found,
             [
@@ -178,6 +191,8 @@ mod tests {
                 Verdict::Reject("invalid_pos"),
                 Verdict::Reject("personal_info"),
                 Verdict::Reject("inappropriate"),
+                Verdict::FixPos(Pos::Noun),
+                Verdict::FixPos(Pos::Person),
             ]
         );
     }
@@ -195,6 +210,12 @@ mod tests {
             "```\n1 ok\n```",
             "結果です\n1 ok",
             "1ok",
+            // 直す品詞が無い、知らない、読みを検査しない品詞
+            "1 fix\n2 ok",
+            "1 fix verb\n2 ok",
+            "1 fix short-reading\n2 ok",
+            "1 fix noun place\n2 ok",
+            "1 ok noun\n2 ok",
         ] {
             assert_eq!(parse(output, Some("end_turn"), 2), None, "{output}");
         }

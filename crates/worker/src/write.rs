@@ -18,7 +18,7 @@ use crate::http::{
 /// ログインして登録した行の `withdraw_token_hash`。鍵は発行しない。
 const ACCOUNT: &str = "account";
 
-pub const TERMS_VERSION: &str = "2026-12-18.1";
+pub const TERMS_VERSION: &str = "2026-12-18.2";
 /// 1 回の送信の上限と、利用者ごと・投稿元ごとの 24 時間の上限。
 pub const MAX_BATCH: usize = 50_000;
 const MAX_PER_DAY: i64 = 100_000;

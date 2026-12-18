@@ -70,7 +70,7 @@ const fake = Bun.serve({
         ? "判定できません"
         : items
             .slice(0, items.some((i: any) => i.surface.startsWith("partial")) && items.length > 1 ? 1 : items.length)
-            .map((i: any) => `${i.n} ${CODES.find((c) => i.surface.startsWith(c)) ?? "ok"}`).join("\n"),
+            .map((i: any) => `${i.n} ${i.surface.startsWith("fixpos") ? "fix proper-noun" : CODES.find((c) => i.surface.startsWith(c)) ?? "ok"}`).join("\n"),
     );
   },
 });
@@ -96,7 +96,7 @@ const post = async (path: string, body: unknown, headers: Record<string, string>
 const ADMIN = { Authorization: "Bearer local-development-only-admin-token-0001" };
 let session = "";
 let termsVersion = "";
-const send = async (words: { surface: string; category?: string; category_request?: string }[]) => {
+const send = async (words: { surface: string; pos?: string; category?: string; category_request?: string }[]) => {
   const sent = await post(
     "/api/site/submissions",
     {
@@ -163,6 +163,16 @@ try {
   check("保留は held で理由を持たない", stored[1].status === "held" && stored[1].reject_code === null, stored);
   check("判定役の記録", stored[0].check_result === '{"by":"anthropic/test","v":"ok"}', stored);
   check("DB の id や投稿元は送らない", Object.keys(chats[0][0]).sort().join() === "category,n,pos,reading,surface", chats[0][0]);
+
+  const fixing = await send([
+    { surface: "fixposword", category: "アニメ" },
+    { surface: "fixposshort", pos: "short-reading", category: "アニメ" },
+  ]);
+  await review();
+  const fixedRows = await query(`SELECT pos, status, reject_code, check_result, word_id FROM submissions WHERE batch_id = '${id(fixing.batch_id)}' ORDER BY idx`);
+  const fixedWord = await query(`SELECT pos FROM words WHERE id = ${Number(fixedRows[0].word_id)}`);
+  check("品詞だけ違う語は直して受け入れる", fixedRows[0].status === "accepted" && fixedRows[0].pos === "proper-noun" && fixedWord[0]?.pos === "proper-noun" && fixedRows[0].check_result === '{"by":"anthropic/test","v":"ok","pos":"noun"}', [fixedRows, fixedWord]);
+  check("short-reading の語は品詞を直さず却下", fixedRows[1].status === "rejected" && fixedRows[1].reject_code === "invalid_pos" && fixedRows[1].pos === "short-reading", fixedRows);
 
   const mixed = await submit("goodword", "brokenword");
   await review();

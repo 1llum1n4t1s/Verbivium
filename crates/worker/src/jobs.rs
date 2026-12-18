@@ -405,9 +405,64 @@ async fn apply(
     let list = |ids: &[i64]| text(&json!(ids).to_string());
     let mut statements = Vec::new();
 
-    let accepted = ids_of(Some(Verdict::Accept));
+    let mut accepted = ids_of(Some(Verdict::Accept));
+    // 品詞だけが違う語は、直して受け入れる。読みを検査していない short-reading の語は直さずに却下する
+    let mut fixed = Vec::new();
+    let mut unfixable = Vec::new();
+    for (p, verdict) in target.iter().zip(verdicts) {
+        if let Some(Verdict::FixPos(pos)) = verdict {
+            if p.pos == Pos::ShortReading.as_str() {
+                unfixable.push(p.id);
+            } else {
+                // 同じ品詞のままの「直し」は、そのまま受け入れる
+                if pos.as_str() != p.pos {
+                    fixed.push(json!([p.id, pos.as_str(), p.pos]));
+                }
+                accepted.push(p.id);
+            }
+        }
+    }
+    let has_fixed = !fixed.is_empty();
+    let fixed = text(&json!(fixed).to_string());
+    let fixed_ids = "id IN (SELECT json_extract(value, '$[0]') FROM json_each(?1))";
+    let fixed_pos = |index: u8| {
+        format!(
+            "(SELECT json_extract(value, '$[{index}]') FROM json_each(?1) WHERE json_extract(value, '$[0]') = submissions.id)"
+        )
+    };
+    if has_fixed {
+        statements.push(statement(
+            db,
+            &format!(
+                "UPDATE submissions SET pos = {} WHERE status = 'queued' AND {fixed_ids}",
+                fixed_pos(1)
+            ),
+            std::slice::from_ref(&fixed),
+        )?);
+    }
     if !accepted.is_empty() {
         statements.extend(accept(db, &accepted, by)?);
+    }
+    if has_fixed {
+        // 投稿された品詞を判定の記録に残す。非公開の語に当たって却下された行にも残す。
+        // 品詞を直した行だけに絞り、別の実行が先に判定した行には書かない
+        statements.push(statement(
+            db,
+            &format!(
+                "UPDATE submissions SET check_result = json_set(COALESCE(check_result, '{{}}'), '$.pos', {}) WHERE {fixed_ids} AND pos = {} \
+                 AND (status = 'accepted' AND json_extract(check_result, '$.v') = 'ok' OR status = 'rejected' AND reject_code = 'hidden' AND check_result IS NULL)",
+                fixed_pos(2),
+                fixed_pos(1)
+            ),
+            &[fixed],
+        )?);
+    }
+    if !unfixable.is_empty() {
+        statements.push(statement(
+            db,
+            &format!("UPDATE submissions SET status = 'rejected', reject_code = 'invalid_pos', checked_at = {PRECISE_NOW}, check_result = json_object('by', ?2, 'v', 'invalid_pos') WHERE {queued}"),
+            &[list(&unfixable), text(by)],
+        )?);
     }
     let held = ids_of(Some(Verdict::Hold));
     if !held.is_empty() {
