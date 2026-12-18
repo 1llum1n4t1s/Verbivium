@@ -118,6 +118,7 @@ body[data-tags] header .button.primary:hover { background: rgb(217 199 163 / 0.1
   .side-foot h3 { margin-block: 0.5rem; color: var(--ivory); font-size: 1rem; }
   .side-foot .download-panel > :is(.help, ul, p) { color: var(--gold-soft); }
   .side-foot .download-panel > :is(p, ul) a { color: var(--ivory); }
+  .side-foot .download-panel > .license-link > p { color: var(--gold-soft); }
   .side-foot details { padding-inline: 0.875rem; color: var(--ink); }
   .side-foot .button { padding-block: 0.25rem; line-height: 1.4; text-align: center; }
   .side-foot .download-panel > * > .button.primary, .side-foot .download-panel > .button.primary { border-color: var(--gold-soft); background: var(--gold-soft); color: var(--navy); }

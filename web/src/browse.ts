@@ -295,7 +295,12 @@ export const licensePath = (slug: string) => `${tagPath(slug)}/license`;
 
 /** ライセンスと出典への入り口。語を渡す画面には必ず添える。 */
 export const licenseLink = (slug: string): HTMLElement =>
-  h("p", { class: "help license-link" }, "語のライセンスと出典・著作権の表示は、別のページにまとめています。配るときに必要です。", link(licensePath(slug), "ライセンスと出典を見る", "button small"));
+  h(
+    "div",
+    { class: "license-link" },
+    h("p", { class: "help" }, "語のライセンスと出典・著作権の表示は、別のページにまとめています。配るときに必要です。"),
+    h("div", { class: "row" }, link(licensePath(slug), "ライセンスと出典を見る", "button small")),
+  );
 
 /** 語のまとまりごとのライセンスと出典・著作権の表示。 */
 export async function licenses(view: HTMLElement, slug: string) {
