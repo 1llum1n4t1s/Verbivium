@@ -279,7 +279,7 @@ function formatButtons(release: Release, on: Device, guides: Map<string, HTMLDet
   ];
 }
 
-/** 分けた理由・除いた語・ライセンス・出典。 */
+/** 分けた理由と除いた語。ライセンスと出典は別の画面（`licenses`）にまとめている。 */
 function releaseNotes(release: Release): (HTMLElement | null)[] {
   const excluded = release.files.flatMap((f) =>
     f.excluded.map((e) => `${FORMATS[f.format as Format]?.label ?? f.format}: ${REASONS[e.reason] ?? reasonText(e.reason)} ${num(e.count)} 語を除いています`),
@@ -288,12 +288,39 @@ function releaseNotes(release: Release): (HTMLElement | null)[] {
   return [
     split ? h("p", { class: "help" }, `1 ファイル ${num(WORDS_PER_PART)} 語までの IME の制限で分けています。すべて取り込んでください。`) : null,
     ...[...new Set(excluded)].map((text) => h("p", { class: "help" }, text)),
-    ...licenseNotes(release),
   ];
 }
 
-/** ライセンスと出典・著作権の表示。語を渡す画面には必ず添える。 */
-export function licenseNotes({ license, sources }: Terms): HTMLElement[] {
+export const licensePath = (slug: string) => `${tagPath(slug)}/license`;
+
+/** ライセンスと出典への入り口。語を渡す画面には必ず添える。 */
+export const licenseLink = (slug: string): HTMLElement =>
+  h("p", { class: "help license-link" }, "語のライセンスと出典・著作権の表示は、別のページにまとめています。配るときに必要です。", link(licensePath(slug), "ライセンスと出典を見る", "button small"));
+
+/** 語のまとまりごとのライセンスと出典・著作権の表示。 */
+export async function licenses(view: HTMLElement, slug: string) {
+  const info = await fetchTag(view, slug);
+  if (!info) return;
+  if (info.slug !== slug) history.replaceState(history.state, "", licensePath(info.slug));
+  const all = info.groups ?? {};
+  const groups = sortedGroups(all);
+  const terms = await Promise.all(groups.map((group) => api<Terms>(`${apiTag(info.slug)}/words?group=${group}&limit=1`)));
+  view.append(
+    h("h1", {}, `${info.name} の辞書のライセンスと出典`),
+    h("p", {}, "辞書の語は、ライセンスごとに別の ZIP に分けています。ZIP には、出典の一覧（SOURCES.txt）と、条件のあるライセンスの案内（LICENSE.txt）も入っています。"),
+    ...(groups.length
+      ? groups.flatMap((group, i) => [
+          h("h2", {}, `${groupLabel(group)}・${num(all[group]?.word_count ?? 0)} 語`),
+          h("p", {}, GROUPS[group]?.use ?? ""),
+          ...licenseNotes(terms[i]!),
+        ])
+      : [h("p", {}, "含まれる語はまだありません。")]),
+    h("div", { class: "row" }, link(tagPath(info.slug), "辞書に戻る", "button")),
+  );
+}
+
+/** ライセンスと出典・著作権の表示。 */
+function licenseNotes({ license, sources }: Terms): HTMLElement[] {
   return [
     h(
       "p",
@@ -348,6 +375,7 @@ function downloadPanel(slug: string, version: number, counts: Record<string, { w
     ),
     on === "ios" ? null : copyButton("button wide-button"),
     many ? h("p", { class: "help" }, "語はライセンスごとの ZIP に分かれています。すべての語を使うときは、それぞれの ZIP を取り込みます。") : null,
+    licenseLink(slug),
     h("p", { class: "help" }, `第 ${version} 版（${date(releases[0]!.created_at)} 作成）`),
   );
   panel.setAttribute("aria-labelledby", heading.id);

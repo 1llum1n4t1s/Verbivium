@@ -1,6 +1,6 @@
 // 1 語ずつコピーして iPhone に入れる画面。「登録」は Verbivium への投稿を指すので、ここでは使わない。
 
-import { apiTag, fetchTag, groupLabel, licenseNotes, type Page, sortedGroups, tagPath, type Terms, type Word } from "./browse";
+import { apiTag, fetchTag, groupLabel, licenseLink, type Page, sortedGroups, tagPath, type Word } from "./browse";
 import { api, copyToClipboard, field, h, link, num } from "./dom";
 
 const LIMIT = 200;
@@ -309,9 +309,6 @@ export async function copy(view: HTMLElement, slug: string) {
   results.hidden = true;
   count();
 
-  // 条件のあるライセンスの語は、この画面でもライセンスと著作権を示す（順送りと検索の両方で出る）
-  const terms = await Promise.all(groups.filter((g) => g !== "open").map((g) => api<Terms>(`${apiTag(info.slug)}/words?group=${g}&limit=1`)));
-
   const wordButton = copyButton("単語", (w) => w.surface, "button primary");
   if (index > 0) resumed.hidden = false;
   view.append(
@@ -337,7 +334,8 @@ export async function copy(view: HTMLElement, slug: string) {
     results,
     more,
     actions,
-    ...terms.flatMap(licenseNotes),
+    // 語を渡す画面なので、ライセンスと出典への入り口を添える（順送りと検索の両方で出る）
+    licenseLink(info.slug),
     h("p", {}, link(tagPath(info.slug), "辞書に戻る")),
   );
   await show();

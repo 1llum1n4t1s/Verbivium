@@ -1,7 +1,7 @@
 // パスに応じて画面を切り替える。
 
 import { mypage } from "./account";
-import { home, tag } from "./browse";
+import { home, licenses, tag } from "./browse";
 import { copy } from "./copy";
 import { confirmLeave, setGuard } from "./drafts";
 import { api, h, link, loadConfig, num } from "./dom";
@@ -76,6 +76,7 @@ async function render() {
     if (!first) home(view);
     else if (first === "tags" && slug && !sub) await tag(view, slug);
     else if (first === "tags" && slug && sub === "copy") await copy(view, slug);
+    else if (first === "tags" && slug && sub === "license") await licenses(view, slug);
     else if (first === "submit" && !posting)
       view.append(h("h1", {}, "登録は準備中です"), h("p", {}, "登録の受付を準備しています。始まるまで、辞書の検索とダウンロードをご利用ください。"), link("/", "辞書を探す"));
     else if (first === "submit") await submit(view);
