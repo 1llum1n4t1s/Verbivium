@@ -1,27 +1,41 @@
 /*
- * 濃紺・生成り・金茶の 3 色。面は単色で、段差は地の色と細い枠で見せる（影・グラデーションは使わない）。
- * 金茶は線と枠だけ。濃紺の上は砂色で、小さな文字と主な操作の塗りに使う。文字は WCAG AA、入力欄の枠は 3:1 以上。太さは 500 まで。
+ * 藍鼠・生成り・煤竹の 3 色。彩度を抑えた渋い色で、面は単色。段差は地の色と細い枠で見せる（影・グラデーションは使わない）。
+ * 煤竹は線と枠だけ。藍鼠の上は砂色で、小さな文字と主な操作に使う。文字は WCAG AA、入力欄の枠は 3:1 以上。太さは 500 まで。
+ * 変数名の navy・gold は、色が変わっても役割の名前として残している。
  */
 :root {
   color-scheme: light;
-  --navy: #18243a;
-  --primary: #1b2a41;
-  --primary-hover: #2b3b56;
-  --ink: #1d2433;
-  --muted: #6b6658;
-  --kinari: #fbfaf7;
-  --card: #ffffff;
-  --hover: #f1eadc;
-  --hairline: #e4ddcf;
-  --field: #8a806a;
-  --gold: #b08d57;
-  --gold-edge: #a07f4b;
-  --gold-soft: #d9c7a3;
-  --ivory: #f8f5ef;
-  --danger: #8f2f2f;
-  --danger-hover: #772525;
-  --warn-bg: #f5e8cf;
-  --warn-line: #7a5214;
+  --navy: #262e3b;
+  --primary: #2c3544;
+  --primary-hover: #3b4556;
+  --ink: #272c36;
+  --muted: #655f52;
+  --kinari: #f4f1ea;
+  --card: #fbfaf6;
+  --hover: #ebe6da;
+  --hairline: #dcd5c6;
+  --field: #857d6a;
+  --gold: #9c8b68;
+  --gold-edge: #a99d82;
+  --gold-soft: #cfc3a8;
+  --ivory: #f4f1ea;
+  --sand-hover: #ddd3bc;
+  /* 藍鼠の上の細線と、ボタンの枠 */
+  --line-dark: rgb(207 195 168 / 0.28);
+  --edge-dark: rgb(207 195 168 / 0.4);
+  --tint-dark: rgb(207 195 168 / 0.12);
+  --tint-dark-hover: rgb(207 195 168 / 0.22);
+  /* 形の寸法。radius は枠のある操作・欄、radius-panel は面。tap は押す場所の最小の高さ（主な操作 3rem、補助 2.75rem） */
+  --radius: 0.375rem;
+  --radius-panel: 0.5rem;
+  --tap: 3rem;
+  --tap-sm: 2.75rem;
+  --text-sm: 0.875rem;
+  --text-xs: 0.8125rem;
+  --danger: #86382f;
+  --danger-hover: #702d26;
+  --warn-bg: #efe6d2;
+  --warn-line: #6e5226;
   /* Google ログインのボタンだけは、Google のブランド指針の暗い配色を使う */
   --google-bg: #131314;
   --google-hover: #28292a;
@@ -29,6 +43,7 @@
   --google-text: #e3e3e3;
 }
 [hidden] { display: none !important; }
+html { scrollbar-color: var(--gold-edge) var(--kinari); }
 body {
   margin: 0;
   background: var(--kinari);
@@ -59,27 +74,28 @@ main:has(> .wide) { max-inline-size: 60rem; }
 main[aria-busy="true"] { min-block-size: 40vh; }
 .loading { color: var(--muted); }
 
-/* サイトの名前と主な操作、規約のボタンは濃紺の地に金茶の細線 */
+/* サイトの名前と主な操作、規約のボタンは藍鼠の地に砂色の細線 */
 header, footer { background: var(--navy); color: var(--ivory); }
-header { display: grid; gap: 0.75rem; padding: 1rem 1.25rem; border-block-end: 1px solid var(--gold); }
-footer { border-block-start: 1px solid var(--gold); padding: 1.5rem 1.25rem; }
+header { display: grid; gap: 0.75rem; padding: 1rem 1.25rem; border-block-end: 1px solid var(--line-dark); }
+footer { border-block-start: 1px solid var(--line-dark); padding: 1.5rem 1.25rem; }
 nav, .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 footer nav { justify-content: center; }
 :is(header, .side-foot) :focus-visible { outline-color: var(--gold-soft); }
 .side-foot details :focus-visible { outline-color: var(--primary); }
-:is(header, footer) .button { border-color: rgb(217 199 163 / 0.5); background: transparent; color: var(--ivory); }
-:is(header, footer) .button:hover { background: rgb(217 199 163 / 0.15); }
-header .button.primary { border-color: var(--gold-soft); background: var(--gold-soft); color: var(--navy); }
-header .button.primary:hover { background: var(--ivory); }
+:is(header, footer) .button { border-color: var(--edge-dark); background: transparent; color: var(--ivory); }
+:is(header, footer) .button:hover { background: var(--tint-dark); }
+/* 主な操作は、塗りではなく薄い地と明るい枠で示す */
+header .button.primary { border-color: var(--gold-soft); background: var(--tint-dark); color: var(--ivory); }
+header .button.primary:hover { background: var(--tint-dark-hover); }
 /* 現在の画面。色だけに頼らず、下線と枠で示す */
-header .button[aria-current="page"]:not(.brand) { border-color: var(--gold-soft); text-decoration: underline; text-decoration-color: var(--gold); text-decoration-thickness: 3px; text-underline-offset: 0.5em; }
+header .button[aria-current="page"]:not(.brand) { border-color: var(--gold-soft); text-decoration: underline; text-decoration-color: var(--gold-soft); text-decoration-thickness: 2px; text-underline-offset: 0.5em; }
 footer .button[aria-current="page"] { border-color: var(--gold-soft); text-decoration: underline; text-underline-offset: 0.3em; }
 header .brand { justify-self: start; gap: 0.75rem; justify-content: flex-start; padding: 0.375rem 1rem 0.375rem 0.5rem; }
-.brand-mark { display: grid; place-items: center; flex: none; inline-size: 2.75rem; block-size: 2.75rem; border: 1px solid var(--gold); border-radius: 50%; background: var(--ivory); color: var(--navy); font-size: 1.25rem; font-weight: 500; line-height: 1; }
+.brand-mark { display: grid; place-items: center; flex: none; inline-size: 2.75rem; block-size: 2.75rem; border: 1px solid var(--gold-soft); border-radius: 50%; color: var(--ivory); font-size: 1.25rem; font-weight: 500; line-height: 1; }
 .brand-text { display: grid; line-height: 1.35; text-align: start; }
 .brand-name { font-size: 1.25rem; font-weight: 500; letter-spacing: 0.08em; }
 .brand-sub { color: var(--gold-soft); font-size: 0.75rem; }
-.side-intro, .side-count { margin: 0; color: var(--gold-soft); font-size: 0.875rem; }
+.side-intro, .side-count { margin: 0; color: var(--gold-soft); font-size: var(--text-sm); }
 /* トップ以外では、本文と左の列のダウンロードに場所を譲る */
 body[data-sub] :is(.side-intro, .side-count) { display: none; }
 /* キーボードで最初に移ったときだけ見せる */
@@ -87,16 +103,16 @@ body[data-sub] :is(.side-intro, .side-count) { display: none; }
 .skip:focus { position: fixed; inset-block-start: 0.5rem; inset-inline-start: 0.5rem; z-index: 10; }
 
 /* 辞書の画面の主な操作はダウンロードなので、登録のボタンは枠だけにする */
-body[data-tags] header .button.primary { border-color: rgb(217 199 163 / 0.5); background: transparent; color: var(--ivory); }
-body[data-tags] header .button.primary:hover { background: rgb(217 199 163 / 0.15); }
+body[data-tags] header .button.primary { border-color: var(--edge-dark); background: transparent; color: var(--ivory); }
+body[data-tags] header .button.primary:hover { background: var(--tint-dark); }
 
 /* 狭い幅では、上の欄を低くして、本文を早く見せる */
 @media (max-width: 59.99rem) {
   header { gap: 0.5rem; padding: 0.75rem 1rem; }
-  header .brand { min-block-size: 2.75rem; }
+  header .brand { min-block-size: var(--tap-sm); }
   header .brand-mark { inline-size: 2.25rem; block-size: 2.25rem; }
   header nav { gap: 0.375rem; }
-  header nav .button { flex: 1 0 auto; min-block-size: 2.75rem; padding-inline: 0.625rem; font-size: 0.875rem; }
+  header nav .button { flex: 1 0 auto; min-block-size: var(--tap-sm); padding-inline: 0.625rem; font-size: var(--text-sm); }
   main { padding-block-start: 1.25rem; }
   h1 { margin-block-end: 1rem; font-size: 1.5rem; }
   /* ダウンロードは見出しの下の流れにあるので、移る入口は要らない */
@@ -106,14 +122,14 @@ body[data-tags] header .button.primary:hover { background: rgb(217 199 163 / 0.1
 @media (min-width: 60rem) {
   /* 左の列は、上の欄と下の欄を同じ場所に重ねて固定する。--side-head は上の欄の高さ（main.ts） */
   .layout { display: grid; grid-template-columns: clamp(18rem, 30vw, 22rem) minmax(0, 1fr); align-items: start; }
-  header { grid-area: 1 / 1; position: sticky; inset-block-start: 0; z-index: 2; box-sizing: border-box; padding: 1.25rem; border-block-end: 0; border-inline-end: 1px solid var(--gold); }
+  header { grid-area: 1 / 1; position: sticky; inset-block-start: 0; z-index: 2; box-sizing: border-box; padding: 1.25rem; border-block-end: 0; border-inline-end: 1px solid var(--line-dark); }
   header nav { flex-direction: column; align-items: stretch; gap: 0.375rem; }
-  header nav .button { min-block-size: 2.75rem; }
+  header nav .button { min-block-size: var(--tap-sm); }
   main { grid-area: 1 / 2; }
-  .side-foot { grid-area: 1 / 1; display: flex; flex-direction: column; position: sticky; inset-block-start: var(--side-head, 20rem); box-sizing: border-box; block-size: calc(100svh - var(--side-head, 20rem)); margin-block-start: var(--side-head, 20rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--gold-edge) var(--navy); background: var(--navy); border-inline-end: 1px solid var(--gold); color: var(--ivory); }
+  .side-foot { grid-area: 1 / 1; display: flex; flex-direction: column; position: sticky; inset-block-start: var(--side-head, 20rem); box-sizing: border-box; block-size: calc(100svh - var(--side-head, 20rem)); margin-block-start: var(--side-head, 20rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-color: var(--gold-edge) var(--navy); background: var(--navy); border-inline-end: 1px solid var(--line-dark); color: var(--ivory); }
   .side-foot > * { flex-shrink: 0; }
   footer { margin-block-start: auto; }
-  .side-foot .download-panel { padding: 0 1.25rem 1.5rem; border-block-start: 1px solid rgb(217 199 163 / 0.3); }
+  .side-foot .download-panel { padding: 0 1.25rem 1.5rem; border-block-start: 1px solid var(--line-dark); }
   .side-foot h2 { margin-block: 0.75rem 0.5rem; color: var(--ivory); font-size: 1.0625rem; }
   .side-foot h3 { margin-block: 0.5rem; color: var(--ivory); font-size: 1rem; }
   .side-foot .download-panel > :is(.help, ul, p) { color: var(--gold-soft); }
@@ -122,7 +138,7 @@ body[data-tags] header .button.primary:hover { background: rgb(217 199 163 / 0.1
   .side-foot details { padding-inline: 0.875rem; color: var(--ink); }
   .side-foot .button { padding-block: 0.25rem; line-height: 1.4; text-align: center; }
   .side-foot .download-panel > * > .button.primary, .side-foot .download-panel > .button.primary { border-color: var(--gold-soft); background: var(--gold-soft); color: var(--navy); }
-  .side-foot .download-panel > * > .button.primary:hover, .side-foot .download-panel > .button.primary:hover { background: var(--ivory); }
+  .side-foot .download-panel > * > .button.primary:hover, .side-foot .download-panel > .button.primary:hover { background: var(--sand-hover); }
   .side-foot .download-panel h2:focus-visible { outline-color: var(--gold-soft); }
 }
 /* 高さが足りないときは固定せず、左の列ごと送る */
@@ -136,10 +152,10 @@ body[data-tags] header .button.primary:hover { background: rgb(217 199 163 / 0.1
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-block-size: 3rem;
+  min-block-size: var(--tap);
   padding-inline: 1.25rem;
   border: 1px solid var(--gold-edge);
-  border-radius: 0.5rem;
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--primary);
   font: inherit;
@@ -153,7 +169,7 @@ body[data-tags] header .button.primary:hover { background: rgb(217 199 163 / 0.1
 .button.primary:hover { background: var(--primary-hover); }
 .button.danger { border-color: var(--danger); background: var(--danger); color: var(--card); font-weight: 500; }
 .button.danger:hover { background: var(--danger-hover); }
-.button.small { min-block-size: 2.75rem; padding-inline: 1rem; font-size: 0.875rem; }
+.button.small { min-block-size: var(--tap-sm); padding-inline: 1rem; font-size: var(--text-sm); }
 .button:disabled { opacity: 0.5; cursor: default; }
 .button.jump { margin-block-end: 1rem; }
 
@@ -174,10 +190,10 @@ main search { display: block; margin-block-end: 1rem; }
 input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea {
   box-sizing: border-box;
   inline-size: 100%;
-  min-block-size: 3rem;
+  min-block-size: var(--tap);
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--field);
-  border-radius: 0.5rem;
+  border-radius: var(--radius);
   background: var(--card);
   color: var(--ink);
   font: inherit;
@@ -189,29 +205,29 @@ textarea { display: block; resize: vertical; }
 :is(input, select, textarea)[aria-invalid="true"] { border: 2px solid var(--danger); }
 input:is([type="checkbox"], [type="radio"]) { flex: none; inline-size: 1.25rem; block-size: 1.25rem; accent-color: var(--primary); }
 input[type="file"] { max-inline-size: 100%; color: var(--ink); font: inherit; }
-input[type="file"]::file-selector-button { min-block-size: 3rem; margin-inline-end: 0.75rem; padding-inline: 1.25rem; border: 1px solid var(--gold-edge); border-radius: 0.5rem; background: var(--card); color: var(--primary); font: inherit; cursor: pointer; }
+input[type="file"]::file-selector-button { min-block-size: var(--tap); margin-inline-end: 0.75rem; padding-inline: 1.25rem; border: 1px solid var(--gold-edge); border-radius: var(--radius); background: var(--card); color: var(--primary); font: inherit; cursor: pointer; }
 input[type="file"]::file-selector-button:hover { background: var(--hover); }
 /* ファイルを落とせる範囲 */
-.drop { margin-block-end: 1rem; padding: 1rem; border: 2px dashed var(--field); border-radius: 0.75rem; background: var(--card); }
+.drop { margin-block-end: 1rem; padding: 1rem; border: 2px dashed var(--field); border-radius: var(--radius-panel); background: var(--card); }
 .drop .field { margin: 0; }
 .drop.over { border-color: var(--primary); background: var(--hover); }
-.check { display: flex; gap: 0.5rem; align-items: center; min-block-size: 2.75rem; margin-block: 1rem; }
-.check label { display: flex; align-items: center; min-block-size: 2.75rem; cursor: pointer; }
-fieldset { margin: 0 0 1rem; padding: 0.25rem 1rem; border: 1px solid var(--hairline); border-radius: 0.75rem; background: var(--card); }
+.check { display: flex; gap: 0.5rem; align-items: center; min-block-size: var(--tap-sm); margin-block: 1rem; }
+.check label { display: flex; align-items: center; min-block-size: var(--tap-sm); cursor: pointer; }
+fieldset { margin: 0 0 1rem; padding: 0.25rem 1rem; border: 1px solid var(--hairline); border-radius: var(--radius-panel); background: var(--card); }
 fieldset .check { margin: 0; cursor: pointer; }
 main nav { margin-block-end: 1rem; }
 
 .list { padding: 0; list-style: none; }
 .list li { margin-block-end: 0.5rem; }
 /* 語の行は、1 枚の面を細線で区切る */
-.list:has(> .word, > li > .word) { border: 1px solid var(--hairline); border-radius: 0.75rem; background: var(--card); }
+.list:has(> .word, > li > .word) { border: 1px solid var(--hairline); border-radius: var(--radius-panel); background: var(--card); }
 .list > .word, .list > li:has(> .word) { margin: 0; padding: 0.625rem 1rem; }
 .list > li + li:has(> .word), .list > li + .word { border-block-start: 1px solid var(--hairline); }
 .word { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
 .word.editing { display: block; }
 .word .text, .pick { flex: 1 1 12rem; min-inline-size: 0; }
-.pick { display: flex; gap: 0.5rem; align-items: center; min-block-size: 2.75rem; cursor: pointer; }
-.row-note { flex-basis: 100%; margin: 0; font-size: 0.875rem; }
+.pick { display: flex; gap: 0.5rem; align-items: center; min-block-size: var(--tap-sm); cursor: pointer; }
+.row-note { flex-basis: 100%; margin: 0; font-size: var(--text-sm); }
 .tools { display: flex; flex-wrap: wrap; gap: 0 0.75rem; }
 .tools .field { flex: 1 1 14rem; }
 .pager { justify-content: center; margin-block: 0.5rem; }
@@ -227,32 +243,32 @@ main nav { margin-block-end: 1rem; }
 .cloud [data-size="3"] { font-size: 1.25rem; }
 .cloud [data-size="4"] { font-size: 1.375rem; font-weight: 500; }
 .cloud [data-size="5"] { font-size: 1.5rem; font-weight: 500; }
-.cloud .count { color: var(--muted); font-size: 0.875rem; font-weight: 400; }
+.cloud .count { color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
 .visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ダウンロード。広い画面では左の列に置く */
 .download-panel { margin-block-end: 2rem; }
 .download-panel h2 { margin-block-start: 1rem; }
 .download-panel h2:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-.download-status { margin-block: 0.5rem; font-size: 0.875rem; }
+.download-status { margin-block: 0.5rem; font-size: var(--text-sm); }
 .download-status:empty { margin: 0; }
 .formats { display: grid; gap: 0.5rem; margin-block-end: 0.5rem; }
 .formats .format { flex-direction: column; padding-block: 0.25rem; padding-inline: 0.5rem; line-height: 1.4; text-align: center; }
-.format .os { font-size: 0.8125rem; }
+.format .os { font-size: var(--text-xs); }
 .json { margin-block-end: 0.5rem; }
 .wide-button { inline-size: 100%; margin-block: 0.25rem; }
-details.steps { margin-block-end: 0.5rem; padding-inline: 0.875rem; border: 1px solid var(--hairline); border-radius: 0.5rem; background: var(--card); }
+details.steps { margin-block-end: 0.5rem; padding-inline: 0.875rem; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); }
 details.steps summary { padding-block: 0.625rem; line-height: 1.5; cursor: pointer; }
-details.steps ol { margin-block: 0 0.75rem; padding-inline-start: 1.25rem; font-size: 0.875rem; overflow-wrap: anywhere; }
+details.steps ol { margin-block: 0 0.75rem; padding-inline-start: 1.25rem; font-size: var(--text-sm); overflow-wrap: anywhere; }
 
-.big { margin-block: 1rem 0.75rem; padding: 1.25rem 1rem; border: 1px solid var(--hairline); border-radius: 0.75rem; background: var(--card); font-size: 1.75rem; text-align: center; overflow-wrap: anywhere; }
+.big { margin-block: 1rem 0.75rem; padding: 1.25rem 1rem; border: 1px solid var(--hairline); border-radius: var(--radius-panel); background: var(--card); font-size: 1.75rem; text-align: center; overflow-wrap: anywhere; }
 /* コピーの結果が出ても、下のボタンが動かないようにする */
 .status-line { min-block-size: 3.6em; }
-.help, small { color: var(--muted); font-size: 0.875rem; }
+.help, small { color: var(--muted); font-size: var(--text-sm); }
 .error { color: var(--danger); }
 .error:empty { margin: 0; }
 .summary:empty { display: none; }
-.summary { margin-block: 1rem; padding: 0.75rem 1rem; border: 1px solid currentColor; border-radius: 0.75rem; background: var(--card); }
+.summary { margin-block: 1rem; padding: 0.75rem 1rem; border: 1px solid currentColor; border-radius: var(--radius-panel); background: var(--card); }
 .summary p { margin-block: 0 0.25rem; }
 .summary ul { margin-block: 0; padding-inline-start: 1.25rem; }
 /* 長い一覧の操作は、画面の下に残す帯に置く。帯の分だけ scroll-padding を空け、フォーカスした欄が隠れないようにする */
@@ -269,7 +285,7 @@ html:has(details.batch[open] .pick-bar) { scroll-padding-block-end: 10rem; }
 .drafts .pick { flex-basis: 8rem; }
 .drafts .word > .row .button { padding-inline: 0.625rem; }
 /* 状態の印。色だけに頼らず、言葉と枠線の形でも見分ける */
-.badge { padding-inline: 0.625rem; border: 1px solid var(--field); border-radius: 99rem; font-size: 0.8125rem; white-space: nowrap; }
+.badge { padding-inline: 0.625rem; border: 1px solid var(--field); border-radius: 99rem; font-size: var(--text-xs); white-space: nowrap; }
 .badge.waiting { border-style: dashed; border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-line); }
 .badge.live { border-color: var(--primary); background: var(--primary); color: var(--ivory); }
 .badge.preparing { border-color: var(--primary); color: var(--primary); }
@@ -280,12 +296,12 @@ html:has(details.batch[open] .pick-bar) { scroll-padding-block-end: 10rem; }
 .finished:empty { margin: 0; }
 details.move { margin-block: 1.5rem; }
 details.move .search-form { margin-block-start: 0.75rem; }
-.warning { margin-block: 1rem; padding: 0.75rem 1rem; border: 1px solid var(--warn-line); border-radius: 0.75rem; background: var(--warn-bg); }
-details:is(.license, .batch) { margin-block-end: 0.75rem; padding: 0.5rem 1.25rem; border: 1px solid var(--hairline); border-radius: 0.75rem; background: var(--card); }
+.warning { margin-block: 1rem; padding: 0.75rem 1rem; border: 1px solid var(--warn-line); border-radius: var(--radius-panel); background: var(--warn-bg); }
+details:is(.license, .batch) { margin-block-end: 0.75rem; padding: 0.5rem 1.25rem; border: 1px solid var(--hairline); border-radius: var(--radius-panel); background: var(--card); }
 details:is(.license, .batch)[open] { padding-block-end: 0.75rem; }
-details:is(.license, .batch) summary { display: grid; min-block-size: 3rem; align-content: center; cursor: pointer; }
+details:is(.license, .batch) summary { display: grid; min-block-size: var(--tap); align-content: center; cursor: pointer; }
 details.batch summary { color: var(--primary); font-weight: 500; overflow-wrap: anywhere; }
-details.batch summary .use { color: var(--muted); font-size: 0.875rem; font-weight: 400; }
+details.batch summary .use { color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
 details.batch .list:has(> .word) { border: 0; }
 details.batch .list > .word { padding-inline: 0; }
 details:is(.anonymous, .account) { margin-block-start: 2.5rem; }
@@ -295,7 +311,7 @@ details:is(.anonymous, .account) { margin-block-start: 2.5rem; }
 /* 「G」は色と大きさを変えず、白の上に置く */
 .button.google img { padding: 0.25rem; border-radius: 50%; background: var(--card); }
 details.license summary .name { color: var(--primary); font-weight: 500; }
-details.license summary .use { color: var(--muted); font-size: 0.875rem; }
+details.license summary .use { color: var(--muted); font-size: var(--text-sm); }
 details.license .button { border-color: var(--primary); }
 details.license ul { padding-inline-start: 1.25rem; }
 .turnstile { display: flex; align-items: center; min-block-size: 65px; }
@@ -307,11 +323,11 @@ details.license ul { padding-inline-start: 1.25rem; }
 
 /* API の使い方 */
 .code-block { margin-block: 0.75rem 1rem; }
-.code-block pre { margin: 0 0 0.5rem; padding: 0.875rem 1rem; border: 1px solid var(--hairline); border-radius: 0.5rem; background: var(--card); font-size: 0.8125rem; line-height: 1.6; overflow-x: auto; }
+.code-block pre { margin: 0 0 0.5rem; padding: 0.875rem 1rem; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); font-size: var(--text-xs); line-height: 1.6; overflow-x: auto; }
 .code-block pre code { padding: 0; background: none; font-size: inherit; white-space: pre; }
 main code { padding: 0.0625rem 0.3125rem; border-radius: 0.25rem; background: var(--hover); font-size: 0.875em; overflow-wrap: anywhere; }
-details.env { margin-block-end: 0.5rem; padding-inline: 1rem; border: 1px solid var(--hairline); border-radius: 0.5rem; background: var(--card); }
-details.env summary { min-block-size: 2.75rem; display: grid; align-content: center; color: var(--primary); font-weight: 500; cursor: pointer; }
+details.env { margin-block-end: 0.5rem; padding-inline: 1rem; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); }
+details.env summary { min-block-size: var(--tap-sm); display: grid; align-content: center; color: var(--primary); font-weight: 500; cursor: pointer; }
 details.env[open] { padding-block-end: 0.5rem; }
 details.env .code-block pre { background: var(--kinari); }
 .api-list { padding-inline-start: 1.25rem; }
