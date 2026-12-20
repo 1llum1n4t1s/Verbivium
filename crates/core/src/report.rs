@@ -199,7 +199,7 @@ category（keep・out・hold。category が「親 › 子」の形のときは k
 private（keep・hide・hold）: 住所・連絡先・アカウント ID、または勤め先や知人関係などで私人だと分かる氏名は hide。姓だけ、名だけは keep。公人・歴史上の人物・架空の人物・芸名なら keep。
 offensive（keep・hide・hold）: 差別語、中傷、性的に露骨な語、宣伝や URL は hide。語とカテゴリの組み合わせで特定の人を中傷するものも含む。
 other（keep・hold）: details は指摘した人の文で、事実とは限りません。語を非公開にもカテゴリから外しもできないので、keep か hold のどちらか。語が公開に向かない疑いが明らかにあるときだけ hold。
-出力は 1 点につき 1 行で「番号 コード」だけ。全部の番号を出し、説明や記号は書かない。";
+出力は 1 点につき 1 行で「番号 コード」だけ。全部の番号を出し、説明や記号は書かない。理由を書く場合も、答えの行は最後に、番号の順にまとめて置く。";
 
 /// 語と点をデータとして渡す本文。データの中に終わりのタグが現れないようにする。
 pub fn user_message(subject: &Subject, categories: &[String], points: &[Point]) -> String {
@@ -250,14 +250,21 @@ fn allowed(point: &Point, code: Code) -> bool {
 }
 
 /// 出力を点の順のコードにする。
-/// 決まった形でない行、範囲外や重複の番号、出ていない番号、その種類で使えないコードが 1 つでもあれば、全体を使わない。
+/// 答えは、空行を除いた最後の点の数だけの行。モデルは判定の前に理由を書くことがあるので、それより前は読まない。
+/// 答えの行に、決まった形でない行、範囲外や重複の番号、出ていない番号、その種類で使えないコードが 1 つでもあれば、全体を使わない。
 pub fn parse(output: &str, stop_reason: Option<&str>, points: &[Point]) -> Option<Vec<Code>> {
-    if !matches!(stop_reason, Some("end_turn" | "stop")) {
+    if !matches!(stop_reason, Some("end_turn" | "stop")) || points.is_empty() {
         return None;
     }
+    let lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let answer = lines.get(lines.len().checked_sub(points.len())?..)?;
     let mut found = vec![None; points.len()];
-    for line in output.trim().lines() {
-        let (number, code) = line.trim().split_once(' ')?;
+    for line in answer {
+        let (number, code) = line.split_once(' ')?;
         if number.starts_with('0') || !number.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
@@ -370,8 +377,10 @@ mod tests {
             "01 keep\n2 keep",
             "+1 keep\n2 keep",
             "```\n1 keep\n2 keep\n```",
-            "結果です\n1 keep\n2 keep",
             "1keep\n2 keep",
+            "1 keep\n2 keep\n以上です",
+            "1 keep\n理由です\n2 keep",
+            "理由です\n2 keep",
             "1 keep hide\n2 keep",
             "",
         ] {
@@ -380,6 +389,33 @@ mod tests {
         for stop in [Some("max_tokens"), Some("refusal"), None] {
             assert_eq!(parse("1 keep\n2 keep", stop, &points), None);
         }
+    }
+
+    #[test]
+    fn reads_the_last_lines_after_a_reason() {
+        let one = [point(Kind::Category, Some(("歴史", false)))];
+        // 実際の応答の形。理由が前に付く
+        let reasoned = "信濃は旧国名で、歴史の分野に属しうるので keep とする。\n\n1 keep";
+        assert_eq!(
+            parse(reasoned, Some("end_turn"), &one),
+            Some(vec![Code::Keep])
+        );
+        let two = [point(Kind::Reading, None), point(Kind::Other, None)];
+        let output = "読みは合っている。\n1 keep\n\n2 hold\n";
+        assert_eq!(
+            parse(output, Some("end_turn"), &two),
+            Some(vec![Code::Keep, Code::Hold])
+        );
+        // 理由の中にある答えの形の行は、読まない
+        assert_eq!(
+            parse("1 hide\n2 hide\n1 keep\n2 hold", Some("end_turn"), &two),
+            Some(vec![Code::Keep, Code::Hold])
+        );
+        // 答えの行に使えないコードがあれば、前の理由が何であれ使わない
+        assert_eq!(parse("理由\n1 keep\n2 hide", Some("end_turn"), &two), None);
+        // 答えが足りない、または途中で切れている
+        assert_eq!(parse("理由\n1 keep", Some("end_turn"), &two), None);
+        assert_eq!(parse("理由\n1 keep", Some("max_tokens"), &one), None);
     }
 
     #[test]

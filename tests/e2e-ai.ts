@@ -46,7 +46,8 @@ const judgePoint = (surface: string, point: any) => {
   return "keep";
 };
 const decideReport = ({ word, points }: { word: { surface: string }; points: any[] }) =>
-  word.surface.startsWith("rptbad") ? "SECRET-RESPONSE-BODY" : points.map((p) => `${p.n} ${judgePoint(word.surface, p)}`).join("\n");
+  // 本物のモデルは、答えの前に理由を書くことが多い。答えの行は最後にある
+  word.surface.startsWith("rptbad") ? "SECRET-RESPONSE-BODY" : `理由です。\n\n${points.map((p) => `${p.n} ${judgePoint(word.surface, p)}`).join("\n")}`;
 const decide = ({ categories, request }: { categories: any[]; request: string }) => {
   const number = (name: string) => categories.find((c) => c.name === name)?.n;
   if (request.includes("broken")) return "判定できません";
