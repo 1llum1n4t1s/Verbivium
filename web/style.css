@@ -304,3 +304,15 @@ details.license ul { padding-inline-start: 1.25rem; }
 @media (prefers-reduced-motion: reduce) {
   .button { transition: none; }
 }
+
+/* API の使い方 */
+.code-block { margin-block: 0.75rem 1rem; }
+.code-block pre { margin: 0 0 0.5rem; padding: 0.875rem 1rem; border: 1px solid var(--hairline); border-radius: 0.5rem; background: var(--card); font-size: 0.8125rem; line-height: 1.6; overflow-x: auto; }
+.code-block pre code { padding: 0; background: none; font-size: inherit; white-space: pre; }
+main code { padding: 0.0625rem 0.3125rem; border-radius: 0.25rem; background: var(--hover); font-size: 0.875em; overflow-wrap: anywhere; }
+details.env { margin-block-end: 0.5rem; padding-inline: 1rem; border: 1px solid var(--hairline); border-radius: 0.5rem; background: var(--card); }
+details.env summary { min-block-size: 2.75rem; display: grid; align-content: center; color: var(--primary); font-weight: 500; cursor: pointer; }
+details.env[open] { padding-block-end: 0.5rem; }
+details.env .code-block pre { background: var(--kinari); }
+.api-list { padding-inline-start: 1.25rem; }
+.api-list li { margin-block-end: 0.5rem; overflow-wrap: anywhere; }

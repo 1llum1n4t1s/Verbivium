@@ -3,6 +3,7 @@
 import { mypage } from "./account";
 import { home, licenses, tag } from "./browse";
 import { copy } from "./copy";
+import { developers } from "./developers";
 import { confirmLeave, setGuard } from "./drafts";
 import { api, h, link, loadConfig, num } from "./dom";
 import { privacy, terms } from "./legal";
@@ -52,7 +53,7 @@ function describe(view: HTMLElement) {
   const head = document.head;
   head.querySelector('link[rel="canonical"]')?.remove();
   head.querySelector('meta[name="robots"]')?.remove();
-  const listed = /^\/(terms|privacy|tags\/[^/]+)?$/.test(location.pathname) && !view.querySelector("[data-failed]");
+  const listed = /^\/(terms|privacy|developers|tags\/[^/]+)?$/.test(location.pathname) && !view.querySelector("[data-failed]");
   if (listed) head.append(h("link", { rel: "canonical", href: location.origin + location.pathname }));
   else head.append(h("meta", { name: "robots", content: "noindex" }));
 }
@@ -81,6 +82,7 @@ async function render() {
       view.append(h("h1", {}, "登録は準備中です"), h("p", {}, "登録の受付を準備しています。始まるまで、辞書の検索とダウンロードをご利用ください。"), link("/", "辞書を探す"));
     else if (first === "submit") await submit(view);
     else if (first === "me" && !slug) await mypage(view);
+    else if (first === "developers" && !slug) developers(view);
     else if (first === "terms" && !slug) terms(view);
     else if (first === "privacy" && !slug) privacy(view);
     else if (first === "withdraw") withdraw(view);
