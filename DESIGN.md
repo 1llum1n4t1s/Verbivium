@@ -57,7 +57,9 @@ IME の辞書を Web で共有し合うサービスの、今の設計です。�
 
 ## 5. 投稿と審査
 
-- 受付の機械検査、週 1 回の AI 検査、「その他」のカテゴリの決定、同意、指摘の判定と処理: [投稿の受付と AI 検査](docs/design/submission-review.md)
+- 受付の機械検査、週 1 回の AI 検査、同意: [投稿の受付と AI 検査](docs/design/submission-review.md)
+- 希望の名前の条件、判定、作成の上限: [「その他」のカテゴリの決定](docs/design/category-decision.md)
+- 指摘の受け口、判定、自動の処理: [指摘の判定と処理](docs/design/report-handling.md)
 - Google ログイン、取り下げ、カテゴリの統合、管理 API: [ログイン、本人の操作、管理](docs/design/accounts-and-moderation.md)
 - ファイルの解析、私的な語の扱い、下書き: [一括投稿](docs/design/bulk-submission.md)
 

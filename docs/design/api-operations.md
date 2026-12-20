@@ -29,7 +29,7 @@
   - トークンは 300 秒で切れ、1 回しか検証できません（[Turnstile](https://developers.cloudflare.com/turnstile/get-started/client-side-rendering/)）。
   - ウィジェットは、登録したホスト名でしか使えません（[Hostname management](https://developers.cloudflare.com/turnstile/additional-configuration/hostname-management/)）。
   - さらに、投稿元のハッシュごとの件数上限（[5 章](submission-review.md)）を設けます。
-  - 指摘は、投稿元のハッシュごとに 24 時間で 20 件までです（超えたら 429）。同じ（語、投稿元、理由、カテゴリ）の指摘は、受付中か保留のあいだと 30 日以内は受け付けません（成功として返します）。AI が判定する語の数にも上限があります（[5 章](submission-review.md)）。
+  - 指摘は、投稿元のハッシュごとに 24 時間で 20 件までです（超えたら 429）。同じ（語、投稿元、理由、カテゴリ）の指摘は、受付中か保留のあいだと 30 日以内は受け付けません（成功として返します）。AI が判定する語の数にも上限があります（[5 章](report-handling.md)）。
 - 読み取りは、大量に取得してもかまいません（CC0 のため）。負荷はキャッシュと R2 からの直接配信で受けます。その外側に WAF のレート制限ルールを 1 本置く方針です（リポジトリに設定は無い。Free プランは 1 本まで。[Rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/)）。
 - 取り下げ用の鍵は総当たりできない長さにし、取り下げの呼び出し回数も制限します。
 

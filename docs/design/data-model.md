@@ -22,7 +22,7 @@
 
 - `word_sources`・`word_tags`: removed_reason（差分の理由）。`word_tags` の `report` は、指摘の判定でカテゴリから外した印。取込・再投稿・統合で戻さない（差分の同期では `untagged` として出す）
 - `words`: hidden_at, hidden_reason（指摘で隠した語が取込で戻らないようにする）
-- `reports`: `kind` は理由（`reading`・`surface`・`category`・`private`・`offensive`・`other`。移行前の指摘は NULL）、`tag_id` は `category` のときだけの正本のカテゴリ、`status` は `open`・`held`・`accepted`・`dismissed`・`closed`、`check_result` は判定の記録（JSON。AI の応答の本文は入れない）、`checked_at` は受付中でなくなった時刻。`reason` は新しい指摘ではくわしい内容（空文字もある）。流れは[投稿の受付と AI 検査](submission-review.md)
+- `reports`: `kind` は理由（`reading`・`surface`・`category`・`private`・`offensive`・`other`。移行前の指摘は NULL）、`tag_id` は `category` のときだけの正本のカテゴリ、`status` は `open`・`held`・`accepted`・`dismissed`・`closed`、`check_result` は判定の記録（JSON。AI の応答の本文は入れない）、`checked_at` は受付中でなくなった時刻。`reason` は新しい指摘ではくわしい内容（空文字もある）。流れは[指摘の判定と処理](report-handling.md)
 - `tags`: status, created_at, updated_at, merged_at
 - `submissions`: checked_at, reject_code, word_id, via。（source_hash, created_at）と（user_id, created_at）に索引
 - `sources`: slug, notice, terms_url
