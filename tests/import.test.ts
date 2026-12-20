@@ -58,6 +58,34 @@ test("差分を反映し、繰り返しても変わらず、大きく減った�
   expect(active().n).toBe(11);
 });
 
+test("利用者の指摘でカテゴリから外した語は、再取込で戻らず、版も作り直さない", async () => {
+  const db = new Database(":memory:");
+  db.run(await Bun.file(join(root, "migrations/0001_init.sql")).text());
+  const all = Array.from({ length: 9 }, (_, i) => line(`町${"一二三四五六七八九"[i]}`, `マチ${"アイウエオカキクケ"[i]}`));
+  const first = await sql(all);
+  db.run(first);
+  const live = () => (db.query("SELECT COUNT(*) AS n FROM word_tags WHERE removed_at IS NULL").get() as { n: number }).n;
+  const dirty = () => (db.query("SELECT dirty FROM tags WHERE slug = '地名'").get() as { dirty: number }).dirty;
+  const total = live();
+  const [a, b] = db.query("SELECT word_id FROM word_tags ORDER BY word_id LIMIT 2").all() as { word_id: number }[];
+  // 取込元の行を外した語と、別の出典の行を外した語（取込元の行はもともと無い）
+  db.run(`UPDATE word_tags SET removed_at = '2026-12-20T00:00:00Z', removed_reason = 'report' WHERE word_id = ${a.word_id}`);
+  db.run(`UPDATE word_tags SET source_id = 1, removed_at = '2026-12-20T00:00:00Z', removed_reason = 'report' WHERE word_id = ${b.word_id}`);
+  expect(live()).toBe(total - 2);
+  const before = dirty();
+  db.run(first);
+  expect(live()).toBe(total - 2);
+  expect(dirty()).toBe(before);
+  expect(db.query("SELECT source_id, removed_reason FROM word_tags WHERE word_id IN (?, ?) ORDER BY word_id").all(a.word_id, b.word_id)).toEqual([
+    { source_id: 2, removed_reason: "report" },
+    { source_id: 1, removed_reason: "report" },
+  ]);
+  // 取込元から消えたための取り下げは、これまでどおり戻る
+  db.run(await sql(all.slice(1)));
+  db.run(first);
+  expect(live()).toBe(total - 2);
+});
+
 async function dmime(version: string, rows: string[], digest?: string) {
   const directory = mkdtempSync(join(tmpdir(), "verbivium-import-"));
   try {

@@ -1,7 +1,7 @@
-// 投稿（ファイル・1 語ずつ・投稿用 URL）、鍵での状態の確認と取り下げ、通報。
+// 投稿（ファイル・1 語ずつ・投稿用 URL）、鍵での状態の確認と取り下げ、指摘。
 
 import { loginMessage, loginPanel } from "./account";
-import { findCategory, pickCategory, restoreChoice } from "./category";
+import { categoryName, findCategory, ordered, pickCategory, restoreChoice } from "./category";
 import { collector, keyOf } from "./collector";
 import { type Draft, draftsOf, loadDrafts, saveDrafts, setGuard } from "./drafts";
 import { ApiFailure, api, explain, field, forgetMe, h, link, loadConfig, loadMe, num, POS_LABELS, post, statusText, turnstile } from "./dom";
@@ -189,12 +189,20 @@ export function withdraw(view: HTMLElement) {
   );
 }
 
-const REASONS = ["よみが違う", "単語の表記が違う", "個人情報が含まれている", "公開に向かない内容がある", "その他"];
+/** 指摘の理由。`kind` は API の値で、並びは画面の並び。 */
+const REASONS = [
+  { kind: "reading", label: "よみが違う" },
+  { kind: "surface", label: "単語の表記が違う" },
+  { kind: "category", label: "カテゴリが違う" },
+  { kind: "private", label: "個人情報が含まれている" },
+  { kind: "offensive", label: "公開に向かない内容がある" },
+  { kind: "other", label: "その他" },
+] as const;
 
 export async function report(view: HTMLElement) {
   const query = new URLSearchParams(location.search);
   const id = query.get("word") ?? "";
-  let word: { reading?: string; surface?: string; tags?: string[] };
+  let word: { reading?: string; surface?: string; tags?: string[]; removed?: string };
   try {
     word = await api(`/api/v1/words/${encodeURIComponent(id)}`);
   } catch (error) {
@@ -206,11 +214,25 @@ export async function report(view: HTMLElement) {
   const tag = query.get("tag") || word.tags?.[0];
   const name = tag && (findCategory(config.categories, tag)?.name ?? tag);
   const back = () => (tag ? link(`/tags/${encodeURIComponent(tag)}`, `${name} の辞書へ戻る`) : link("/", "辞書を探す"));
-  const choices = REASONS.map((text) => h("input", { type: "radio", name: "reason", value: text }));
+  if (word.removed) {
+    view.append(h("h1", {}, "語について指摘する"), h("p", {}, "この語は公開していません。"), h("p", {}, back()));
+    return;
+  }
+  // 公開中の正本のカテゴリ（子と親の両方）。無ければ「カテゴリが違う」は選べない
+  const order = ordered(config.categories).map((c) => c.slug);
+  const rank = (slug: string) => (order.includes(slug) ? order.indexOf(slug) : order.length);
+  const tags = [...(word.tags ?? [])].sort((a, b) => rank(a) - rank(b));
+  const reasons = REASONS.filter((reason) => reason.kind !== "category" || tags.length > 0);
+  const choices = reasons.map((reason) => h("input", { type: "radio", name: "reason", value: reason.kind }));
+  const categoryChoices = tags.map((slug) => h("input", { type: "radio", name: "category", value: slug }));
+  // `?tag` が語の公開中のカテゴリならそれを、カテゴリが 1 つだけならそれを、最初から選ぶ
+  const hinted = query.get("tag") ? findCategory(config.categories, query.get("tag")!)?.slug : undefined;
+  const first = categoryChoices.find((input) => input.value === hinted) ?? (categoryChoices.length === 1 ? categoryChoices[0] : undefined);
+  if (first) first.checked = true;
   const detail = h("textarea", { maxLength: 480, rows: 4 });
   const widget = h("div");
   const verify = turnstile(widget, config.turnstile_site_key);
-  const send = h("button", { type: "submit", class: "button primary" }, "通報する");
+  const send = h("button", { type: "submit", class: "button primary" }, "指摘を送る");
   // 成功は通常の表示、失敗は警告の表示にする
   const done = h("div", { role: "status" });
   // 欄の誤りは欄の直下に出し、それ以外の失敗は送信ボタンの前に出す
@@ -220,6 +242,23 @@ export async function report(view: HTMLElement) {
   };
   const reasonError = h("p", { class: "error", id: "report-reason-error" });
   const detailError = h("p", { class: "error", id: "report-detail-error" });
+  const categoryError = h("p", { class: "error", id: "report-category-error" });
+  // 「カテゴリが違う」を選んだときだけ、どのカテゴリについてかを尋ねる
+  const categorySet = h(
+    "fieldset",
+    { hidden: true },
+    h("legend", {}, "どのカテゴリについての指摘ですか"),
+    categoryChoices.map((input) => h("label", { class: "check" }, input, categoryName(config.categories, input.value))),
+    categoryError,
+  );
+  const categoryInvalid = (text: string) => {
+    categoryError.textContent = text;
+    for (const input of categoryChoices) {
+      if (text) input.setAttribute("aria-describedby", categoryError.id);
+      else input.removeAttribute("aria-describedby");
+    }
+  };
+  for (const input of categoryChoices) input.addEventListener("change", () => categoryInvalid(""));
   const detailField = field("くわしい内容（「その他」のときは必須）", detail, "個人情報（氏名・住所・電話番号・メールアドレスなど）は書かないでください");
   detail.after(detailError);
   const helpId = detail.getAttribute("aria-describedby")!;
@@ -240,12 +279,15 @@ export async function report(view: HTMLElement) {
   for (const input of choices)
     input.addEventListener("change", () => {
       reasonInvalid("");
-      if (input.value !== "その他") detailInvalid("");
+      categorySet.hidden = input.value !== "category" || !input.checked;
+      if (input.value !== "category") categoryInvalid("");
+      if (input.value !== "other") detailInvalid("");
     });
   const form = h("form", {
     onsubmit: async (event: Event) => {
       event.preventDefault();
       const choice = choices.find((input) => input.checked)?.value;
+      const picked = categoryChoices.find((input) => input.checked)?.value;
       const text = detail.value.trim();
       refuse("");
       if (!choice) {
@@ -253,7 +295,12 @@ export async function report(view: HTMLElement) {
         choices[0]!.focus();
         return;
       }
-      if (choice === "その他" && !text) {
+      if (choice === "category" && !picked) {
+        categoryInvalid("どのカテゴリについての指摘か選んでください");
+        categoryChoices[0]!.focus();
+        return;
+      }
+      if (choice === "other" && !text) {
         detailInvalid("「その他」を選んだときは、くわしい内容を書いてください");
         detail.focus();
         return;
@@ -262,9 +309,15 @@ export async function report(view: HTMLElement) {
       send.disabled = true;
       send.textContent = "送信中…";
       try {
-        await post("/api/site/reports", { word_id: id, reason: text ? `${choice}: ${text}` : choice, turnstile_token: verify.token() });
+        await post("/api/site/reports", {
+          word_id: id,
+          kind: choice,
+          ...(choice === "category" ? { tag: picked } : {}),
+          ...(text ? { detail: text } : {}),
+          turnstile_token: verify.token(),
+        });
         form.hidden = true;
-        const heading = h("p", { tabIndex: -1 }, h("strong", {}, "通報を受け付けました"));
+        const heading = h("p", { tabIndex: -1 }, h("strong", {}, "指摘を受け付けました。結果はお知らせしません"));
         done.replaceChildren(heading);
         heading.focus();
       } catch (error) {
@@ -272,19 +325,20 @@ export async function report(view: HTMLElement) {
         verify.reset();
       }
       send.disabled = false;
-      send.textContent = "通報する";
+      send.textContent = "指摘を送る";
     },
   },
-    h("fieldset", {}, h("legend", {}, "理由"), choices.map((input) => h("label", { class: "check" }, input, input.value)), reasonError),
+    h("fieldset", {}, h("legend", {}, "理由"), choices.map((input) => h("label", { class: "check" }, input, reasons.find((reason) => reason.kind === input.value)!.label)), reasonError),
+    categorySet,
     detailField,
-    h("p", { class: "help" }, "通報した語は、運営者が内容を確認します。通報だけではすぐに消えません。"),
+    h("p", { class: "help" }, "指摘は AI が判定し、当たっていれば語を非公開にするか、そのカテゴリから外します。人は確認しません（判断できないものは運営者が見ます）。判定のため、語と「その他」の内容を外部の AI サービスに送ります。"),
     widget,
     failed,
     send,
   );
   view.append(
-    h("h1", {}, "語を通報する"),
-    h("p", { class: "big" }, word.surface ? `${word.surface}（${word.reading}）` : "この語は非公開です"),
+    h("h1", {}, "語について指摘する"),
+    h("p", { class: "big" }, `${word.surface}（${word.reading}）`),
     form,
     done,
     h("p", {}, back()),

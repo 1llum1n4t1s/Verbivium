@@ -418,9 +418,9 @@ function wordList(slug: string, counts: Record<string, { word_count: number }>, 
         pager<Word>(
           (cursor) => `${apiTag(slug)}/words?group=${group}&q=${encodeURIComponent(query)}&cursor=${cursor}`,
           (word) => {
-            // 通報の画面から戻る先を渡す
-            const report = link(`/report?word=${word.id}&tag=${encodeURIComponent(slug)}`, "通報", "button small");
-            report.setAttribute("aria-label", `${word.surface} を通報`);
+            // 指摘の画面から戻る先と、カテゴリの指摘で最初に選ぶカテゴリを渡す
+            const report = link(`/report?word=${word.id}&tag=${encodeURIComponent(slug)}`, "指摘", "button small");
+            report.setAttribute("aria-label", `${word.surface} について指摘する`);
             return h("div", { class: "word" }, h("span", { class: "text" }, `${word.surface}（${word.reading}）`, h("small", {}, ` ${POS_LABELS[word.pos] ?? word.pos}`)), report);
           },
           { empty: () => (query ? "当てはまる語はありません。よみか単語の一部で探してください。" : "まだありません") },

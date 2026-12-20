@@ -7,12 +7,12 @@
 ### 12.1 範囲と自サイトとの関係
 
 - 公開するのは読み取り（タグ、版、配布ファイル、語、出典。差分は未実装）と、投稿の状態確認・取り下げです。
-- ［決定］投稿の送信は、v1 の API では公開しません。通報も同じ扱いです（提案）。第三者は投稿用 URL（12.3）で Verbivium の画面を開き、利用者が内容を確かめて送ります。理由は次の 4 つです。
+- ［決定］投稿の送信は、v1 の API では公開しません。指摘も同じ扱いです（提案）。第三者は投稿用 URL（12.3）で Verbivium の画面を開き、利用者が内容を確かめて送ります。理由は次の 4 つです。
   - Turnstile は自サイトの画面でしか使えない。
   - CC0 の同意は利用者本人から取る。
   - IME の入力を自動で集めない（[5 章](submission-review.md)）。
   - 投稿は AI がまとめて検査するため、件数がそのまま費用になる。
-- 自サイトの画面も `/api/v1/` を使います。自サイト専用のもの（Turnstile 付きの投稿・通報、ログイン、管理）は `/api/site/` に分け、互換は約束しません。
+- 自サイトの画面も `/api/v1/` を使います。自サイト専用のもの（Turnstile 付きの投稿・指摘、ログイン、管理）は `/api/site/` に分け、互換は約束しません。
 - 配布ファイルは R2 のカスタムドメイン（`https://files.verbivium.com/`）から直接配り、Worker を通しません。カスタムドメインなら Cloudflare のキャッシュと WAF が使えます。`r2.dev` は流量に制限があり、開発用です（[Public buckets](https://developers.cloudflare.com/r2/buckets/public-buckets/)）。
 
 ### 12.2 認証
@@ -27,13 +27,14 @@
 
 ```
 https://verbivium.com/submit#v=1&data=<base64url(JSON)>&via=<アプリ名>
-https://verbivium.com/report?word=<word_id>
+https://verbivium.com/report?word=<word_id>&tag=<slug>
 ```
 
 - `data` は `{"words":[{"reading","surface","pos","category":slug}]}` で、1 回 100 語までです。`category` は省略できます。
 - 旧形式の `tags: [slug, ...]` は、`category` が一覧に無いときの手掛かりにだけ使います。一覧にあるカテゴリ（別名を含む）の中で、子があれば子を、無ければ最初のものを選びます。どれにも当たらなければ未選択のまま、利用者に選んでもらいます（エラーにはしません）。
 - `#` より後ろはサーバーに送られません。そのため送信前の語がログに残らず、URL の長さの上限（Workers は 16 KB。[Limits](https://developers.cloudflare.com/workers/platform/limits/)）にもかかりません。
 - 画面には内容・同意事項・Turnstile を出し、利用者がボタンを押したときだけ送ります。`via` は統計用で、検証はしません。
+- 指摘の URL（`/report`）は、`word` に語の id を指定する。`tag`（カテゴリの slug か別名。省略できる）は、「カテゴリが違う」を選んだときに最初から選んでおくカテゴリで、その語が入っていなければ無視する。指摘は AI が判定して処理する（[5 章](submission-review.md)）。
 - 語が多いときは、IME から書き出したファイル（[7 章](distribution.md)の 3 形式）を投稿画面で読み込んでもらいます。
 
 ### 12.4 版と非推奨化

@@ -22,6 +22,8 @@ node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE w
 node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "UPDATE submissions SET category_request = NULL WHERE status = 'withdrawn' AND category_request IS NOT NULL"
 ```
 
+指摘の AI 判定（`migrations/0006_report_review.sql`）より前の Worker へ戻すときは、次のことも知っておく。古い `accept` と取込は、指摘の判定でカテゴリから外した行（`word_tags.removed_reason = 'report'`）を生き返らせる。戻す前に `SELECT word_id, tag_id FROM word_tags WHERE removed_reason = 'report'` で外した行を控え、戻した後に生き返っていたら外し直す。
+
 新しい版を配信し直したら、2 で退避した語を待ちに戻す。
 
 ```powershell

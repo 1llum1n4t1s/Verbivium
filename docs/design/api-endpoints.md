@@ -66,5 +66,5 @@ API の `tags`（tag）は、画面の「カテゴリ」です。
 ```
 
 - 投稿は、AI が週 1 回まとめて検査して取り込みます。`next_check_at` は次の検査の予定です。語が公開されるのはその後の版の生成時で、最長で約 1 週間と版の生成時間がかかります。
-- `status` は `queued`・`accepted`・`rejected`・`withdrawn` のどれかです。保留の投稿は `queued` と返します。`rejected` の `code` には、機械検査と AI 検査の理由（`invalid_word`、`invalid_category`、`invalid_reading`、`invalid_pos`、`personal_info`、`inappropriate`、`hidden`。以前の形式で登録した語には `invalid_tags`）が入ります。「その他」でカテゴリが決まるまでの語も `queued` です。すでに同じカテゴリに入っている語は、`accepted` に `code: duplicate` を付けます。先の投稿が取り下げられても、後の投稿者の分は残ります。取り下げた投稿の内容はすぐに消し、却下した内容は 90 日で消します。
+- `status` は `queued`・`accepted`・`rejected`・`withdrawn` のどれかです。保留の投稿は `queued` と返します。`rejected` の `code` には、機械検査と AI 検査の理由（`invalid_word`、`invalid_category`、`invalid_reading`、`invalid_pos`、`personal_info`、`inappropriate`、`hidden`。以前の形式で登録した語には `invalid_tags`）が入ります。「その他」でカテゴリが決まるまでの語も `queued` です。すでに同じカテゴリに入っている語は、`accepted` に `code: duplicate` を付けます。先の投稿が取り下げられても、後の投稿者の分は残ります。取り下げた投稿の内容はすぐに消し、却下した内容は 90 日で消します。指摘の判定でカテゴリから外した語を同じカテゴリへ再投稿すると、`rejected` の `code: invalid_category` になります。
 - 1 回の検査で扱う件数には上限を設けます。超えた分は `queued` のまま、次の回に回します。

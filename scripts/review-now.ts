@@ -14,9 +14,12 @@ for (let run = 1; ; run++) {
     console.error(response.status, body);
     process.exit(1);
   }
-  const counts = (JSON.parse(body) as { submissions: { status: string; n: number }[] }).submissions;
-  console.log(`${run} 回目: ${counts.map(({ status, n }) => `${status}=${n}`).join(" ")}`);
-  const queued = counts.find(({ status }) => status === "queued")?.n ?? 0;
-  if (queued === 0 || queued >= before) break;
-  before = queued;
+  const answer = JSON.parse(body) as { submissions: { status: string; n: number }[]; reports?: { status: string; n: number }[] };
+  const show = (counts: { status: string; n: number }[]) => counts.map(({ status, n }) => `${status}=${n}`).join(" ");
+  const open = (counts: { status: string; n: number }[]) => counts.find(({ status }) => status === "queued" || status === "open")?.n ?? 0;
+  console.log(`${run} 回目: 投稿 ${show(answer.submissions)} / 指摘 ${show(answer.reports ?? [])}`);
+  // 待ちは、検査待ちの投稿と、判定待ち（open）の指摘の合計
+  const waiting = open(answer.submissions) + open(answer.reports ?? []);
+  if (waiting === 0 || waiting >= before) break;
+  before = waiting;
 }

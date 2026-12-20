@@ -16,12 +16,13 @@
 | `submissions` | id, user_id（ログインを必須にする前の登録と、削除したアカウントの登録は空）, batch_id, source_hash, withdraw_token_hash, reading, surface, pos, tags（決まったカテゴリの slug の JSON 配列。決定待ちは `[]`）, category_request（「その他」で送られた希望の名前）, terms_version, status, check_result, created_at |
 | `tag_releases` | tag_id, version（まとまりで共通）, previous_version, created_at, snapshot_at（語を読み込んだ時刻） |
 | `release_files` | tag_id, version, license_group, format, part, word_count, bytes, sha256, r2_key, excluded |
-| `reports` | id, word_id, reason, status, created_at |
+| `reports` | id, word_id, reason, status, created_at, kind, tag_id, check_result, checked_at |
 
 公開 API（[12 章](public-api.md)）のために、次の列も持ちます。
 
-- `word_sources`・`word_tags`: removed_reason（差分の理由）
-- `words`: hidden_at, hidden_reason（通報で隠した語が取込で戻らないようにする）
+- `word_sources`・`word_tags`: removed_reason（差分の理由）。`word_tags` の `report` は、指摘の判定でカテゴリから外した印。取込・再投稿・統合で戻さない（差分の同期では `untagged` として出す）
+- `words`: hidden_at, hidden_reason（指摘で隠した語が取込で戻らないようにする）
+- `reports`: `kind` は理由（`reading`・`surface`・`category`・`private`・`offensive`・`other`。移行前の指摘は NULL）、`tag_id` は `category` のときだけの正本のカテゴリ、`status` は `open`・`held`・`accepted`・`dismissed`・`closed`、`check_result` は判定の記録（JSON。AI の応答の本文は入れない）、`checked_at` は受付中でなくなった時刻。`reason` は新しい指摘ではくわしい内容（空文字もある）。流れは[投稿の受付と AI 検査](submission-review.md)
 - `tags`: status, created_at, updated_at, merged_at
 - `submissions`: checked_at, reject_code, word_id, via。（source_hash, created_at）と（user_id, created_at）に索引
 - `sources`: slug, notice, terms_url

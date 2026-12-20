@@ -22,9 +22,9 @@ GET /tags/{slug}/changes?group=open&since=12
 - `reason` の値と意味は次のとおりです。表示用で、受け取った側の処理はどれも「消す」です。
   - `source_removed`: 取込元から消えた
   - `withdrawn`: 取り下げ
-  - `hidden`: 通報で非公開
+  - `hidden`: 指摘で非公開
   - `corrected`: 修正
-  - `untagged`: タグから外れた
+  - `untagged`: タグから外れた（指摘の判定でカテゴリから外したもの `report` を含む）
   - `moved`: まとまりが変わった
 - [6 章](distribution.md)の「`open` を優先」により、語が `by-sa` と `open` の間を移ることがあります。複数のまとまりを使う側は、まとまりごとに語の集合を持ちます。
 - 次の場合は 410 `resync_required` を返し、`latest` の版を取り直してもらいます。

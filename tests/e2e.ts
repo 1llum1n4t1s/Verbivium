@@ -259,13 +259,21 @@ const emptied = await call(tagUrl("ためし"));
 check("取り下げ後の版は空", emptied.body.latest_version === 2 && !emptied.body.groups?.open, emptied.body);
 
 const wordId = words.body.items?.[0]?.id;
-const report = () => call("/api/site/reports", json({ word_id: wordId, reason: "確認用", turnstile_token: "XXXX.DUMMY.TOKEN.XXXX" }, { "CF-Connecting-IP": "203.0.113.1" }));
-const reported = await report();
-check("通報", reported.status === 201, reported.body);
-const repeated = await report();
-check("同じ通報の繰り返し", repeated.status === 201, repeated.body);
+// 語への指摘。AI を使わない（AI_CHECK=accept）ので、検査待ち（open）のまま残る
+const DUMMY_TOKEN = "XXXX.DUMMY.TOKEN.XXXX";
+const report = (word: string | number, body: object, ip = "203.0.113.1") => call("/api/site/reports", json({ word_id: String(word), turnstile_token: DUMMY_TOKEN, ...body }, { "CF-Connecting-IP": ip }));
+const reported = await report(wordId, { kind: "reading" });
+check("指摘", reported.status === 201, reported.body);
+const repeated = await report(wordId, { kind: "reading" });
+check("同じ指摘の繰り返し", repeated.status === 201, repeated.body);
 const openReports = (await pendingList()).body.reports;
-check("通報は管理の一覧に 1 件", openReports?.length === 1 && String(openReports[0].word_id) === wordId, openReports);
+check(
+  "指摘は管理の一覧に 1 件で、検査待ちのまま残る",
+  openReports?.length === 1 && String(openReports[0].word_id) === wordId && openReports[0].kind === "reading" && openReports[0].tag === null && openReports[0].status === "open" &&
+    openReports[0].check_result === null && openReports[0].hidden === false && openReports[0].reason === "" && !!openReports[0].reading && !!openReports[0].surface && !!openReports[0].pos,
+  openReports,
+);
+check("AI が処理した一覧は空", equal((await pendingList()).body.actions, []), (await pendingList()).body);
 
 for (const path of ["/", `/tags/${PLACE}`, "/submit", "/me", "/google-g.svg", "/main.js", "/parser.wasm", "/style.css"]) {
   const response = await fetch(base + path, { headers: { "Sec-Fetch-Mode": "navigate" } });
@@ -656,6 +664,87 @@ await withdrawAll(bothAfter);
 check("戻った行も取り下げで消える", equal(await surfaces("saki"), []), await surfaces("saki"));
 const live = (await d1("SELECT COUNT(*) AS n FROM word_tags wt JOIN words w ON w.id = wt.word_id WHERE w.surface IN ('語A', '語B', '語C', '語D') AND wt.removed_at IS NULL"))[0].n;
 check("元タグにも生きた行が残らない", live === 0, live);
+
+// 指摘の受け口。語 D は統合先（newest-game）に入っていて、別名（old-game・new-game）がある
+const stored = (extra = "") => d1(`SELECT id, kind, tag_id, reason, status FROM reports WHERE word_id = ${wordD}${extra} ORDER BY id`);
+const newest = (await d1("SELECT id FROM tags WHERE slug = 'newest-game'"))[0].id;
+let invalidIp = 100;
+const badReport = async (name: string, body: object, detail?: string) => {
+  const answer = await report(wordD, body, `203.0.113.${++invalidIp}`);
+  check(name, answer.status === 422 && answer.body.code === "invalid_request" && (!detail || answer.body.detail?.includes(detail)), [answer.status, answer.body]);
+};
+await badReport("指摘の種類が無ければ 422", {});
+await badReport("知らない種類は 422", { kind: "reason" });
+await badReport("「その他」は内容が要る", { kind: "other" });
+await badReport("「その他」は空白だけの内容も断る", { kind: "other", detail: "   " });
+await badReport("内容は 480 文字まで", { kind: "reading", detail: "あ".repeat(481) });
+await badReport("カテゴリの指摘は、カテゴリを選ぶ", { kind: "category" }, "選んでください");
+await badReport("カテゴリの指摘は、空のカテゴリも断る", { kind: "category", tag: " " }, "選んでください");
+await badReport("知らないカテゴリは 422", { kind: "category", tag: "no-such-category" }, "入っていません");
+await badReport("語が入っていないカテゴリは 422", { kind: "category", tag: "アニメ" }, "入っていません");
+check("422 は何も保存しない", (await stored()).length === 0, await stored());
+check("語が無ければ 404", (await report(999_999_999, { kind: "reading" }, "203.0.113.21")).status === 404);
+check("古い形の本文は、理由が空なら 422", (await report(wordD, { reason: "  " }, "203.0.113.22")).status === 422);
+
+const viaAlias = await report(wordD, { kind: "category", tag: "old-game" }, "203.0.113.23");
+check("別名の slug でカテゴリを指摘できる", viaAlias.status === 201, viaAlias.body);
+const byAlias = await stored();
+check("別名の slug は正本で保存する", byAlias.length === 1 && byAlias[0].kind === "category" && byAlias[0].tag_id === newest && byAlias[0].status === "open" && byAlias[0].reason === "", byAlias);
+const viaCanonical = await report(wordD, { kind: "category", tag: "newest-game", detail: "後から" }, "203.0.113.23");
+check("同じ投稿元の同じカテゴリは 201 のまま 1 件", viaCanonical.status === 201 && (await stored()).length === 1, [viaCanonical.status, await stored()]);
+check("別の投稿元は別の行", (await report(wordD, { kind: "category", tag: "newest-game" }, "203.0.113.24")).status === 201 && (await stored()).length === 2);
+check("同じ語・投稿元でも、種類が違えば別の行", (await report(wordD, { kind: "surface" }, "203.0.113.23")).status === 201 && (await stored()).length === 3);
+const shown = (await call("/api/site/admin/pending", { headers: admin })).body.reports.find((r: any) => r.id === byAlias[0].id);
+check("一覧のカテゴリは正本の slug", shown?.tag === "newest-game" && shown.kind === "category" && shown.status === "open", shown);
+
+const dropped = await report(wordD, { kind: "offensive", tag: "newest-game", detail: "内容" }, "203.0.113.25");
+const droppedRow = (await stored(" AND kind = 'offensive'"))[0];
+check("category 以外の種類に付いた tag は捨てる", dropped.status === 201 && droppedRow.tag_id === null && droppedRow.reason === "内容", droppedRow);
+check("「その他」は内容を保存する", (await report(wordD, { kind: "other", detail: "  くわしく  " }, "203.0.113.26")).status === 201 && (await stored(" AND kind = 'other'"))[0].reason === "くわしく");
+const oldForm = await report(wordD, { reason: "古い画面の理由" }, "203.0.113.27");
+const legacyRow = (await stored(" AND kind IS NULL"))[0];
+check("古い形の本文は、AI に渡さず保留で保存する", oldForm.status === 201 && legacyRow.status === "held" && legacyRow.reason === "古い画面の理由" && legacyRow.tag_id === null, [oldForm.status, legacyRow]);
+const reportList = (await call("/api/site/admin/pending", { headers: admin })).body.reports;
+check("保留が先に並ぶ", reportList.findIndex((r: any) => r.status === "held") === 0 && reportList.find((r: any) => r.id === legacyRow.id)?.kind === null, reportList.map((r: any) => [r.id, r.status]));
+
+// 1 つの投稿元からの指摘は、24 時間で 20 件まで（同じ投稿元の別の行を 19 件足して、20 件目にする）
+const limitIp = "203.0.113.30";
+check("上限の手前は受け付ける", (await report(wordD, { kind: "reading" }, limitIp)).status === 201);
+const hash = (await d1(`SELECT source_hash FROM reports WHERE word_id = ${wordD} AND kind = 'reading' ORDER BY id DESC LIMIT 1`))[0].source_hash;
+await d1(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 19) INSERT INTO reports (word_id, kind, reason, source_hash, status, created_at) SELECT ${wordD}, 'private', '', '${hash}', 'dismissed', ${NOW} FROM n`);
+const overLimit = await report(wordD, { kind: "surface" }, limitIp);
+check("21 件目は 429", overLimit.status === 429 && overLimit.body.code === "rate_limited", [overLimit.status, overLimit.body]);
+check("上限では、重複した指摘も 429", (await report(wordD, { kind: "reading" }, limitIp)).status === 429);
+check("上限のとき何も保存しない", (await d1(`SELECT COUNT(*) AS n FROM reports WHERE source_hash = '${hash}'`))[0].n === 20);
+await d1(`UPDATE reports SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-2 days') WHERE source_hash = '${hash}'`);
+check("24 時間を過ぎれば数えない", (await report(wordD, { kind: "surface" }, limitIp)).status === 201);
+await d1(`UPDATE reports SET status = 'dismissed', created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-40 days') WHERE source_hash = '${hash}' AND kind = 'surface'`);
+check("30 日を過ぎた指摘は、同じ組でも受け付ける", (await report(wordD, { kind: "surface" }, limitIp)).status === 201 && (await d1(`SELECT COUNT(*) AS n FROM reports WHERE source_hash = '${hash}' AND kind = 'surface'`))[0].n === 2);
+await d1(`UPDATE reports SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-40 days') WHERE source_hash = '${hash}'`);
+check("検査待ちの指摘は、30 日を過ぎても重複にする", (await report(wordD, { kind: "surface" }, limitIp)).status === 201 && (await d1(`SELECT COUNT(*) AS n FROM reports WHERE source_hash = '${hash}' AND kind = 'surface'`))[0].n === 2);
+
+// 管理者の判定の受け口。AI の判定を通す確認は e2e-ai.ts
+const decide = (id: number | string, action: unknown) => call(`/api/site/admin/reports/${id}/decide`, json({ action }, admin));
+const reportTarget = byAlias[0].id as number;
+check("判定は鍵が要る", (await call(`/api/site/admin/reports/${reportTarget}/decide`, json({ action: "keep" }))).status === 401);
+check("無い指摘は 404", (await decide(999_999_999, "keep")).status === 404);
+check("知らない操作は 422", (await decide(reportTarget, "delete")).status === 422);
+const plain = (await stored(" AND kind = 'surface'"))[0].id;
+check("カテゴリ以外の指摘に out・parent は使えない", (await decide(plain, "out")).status === 422 && (await decide(plain, "parent")).status === 422);
+check("最上位のカテゴリの指摘に parent は使えない", (await decide(reportTarget, "parent")).status === 422);
+check("422 は何も変えない", (await stored(` AND id = ${reportTarget}`))[0].status === "open" && (await surfaces("newest-game")).includes("別名の語D"));
+const keptReport = await decide(reportTarget, "keep");
+const keptRow = (await d1(`SELECT status, check_result FROM reports WHERE id = ${reportTarget}`))[0];
+check("keep は退ける", keptReport.status === 200 && keptRow.status === "dismissed" && equal(JSON.parse(keptRow.check_result), { by: "admin", v: "keep" }), [keptReport.body, keptRow]);
+const sameCategory = (await stored(` AND kind = 'category' AND id <> ${reportTarget}`)).map((r) => r.status);
+check("同じ系統の指摘も同じ判定にする", sameCategory.every((s) => s === "dismissed"), sameCategory);
+const hidden = await decide(plain, "hide");
+check("hide は語を非公開にし、系統の指摘を accepted にする", hidden.status === 200 && !(await surfaces("newest-game")).includes("別名の語D") && (await call(`/api/v1/words/${wordD}`)).body.removed === "hidden", await call(`/api/v1/words/${wordD}`));
+const hiddenRow = (await d1(`SELECT status, check_result FROM reports WHERE id = ${plain}`))[0];
+check("管理者の判定の記録", hiddenRow.status === "accepted" && equal(JSON.parse(hiddenRow.check_result), { by: "admin", v: "hide" }), hiddenRow);
+const hiddenAgain = await decide(plain, "hide");
+check("何度呼んでも同じ結果", hiddenAgain.status === 200 && (await call(`/api/v1/words/${wordD}`)).body.removed === "hidden" && (await d1(`SELECT status FROM reports WHERE id = ${plain}`))[0].status === "accepted");
+check("keep で非公開を戻す", (await decide(plain, "keep")).status === 200 && (await surfaces("newest-game")).includes("別名の語D") && (await d1(`SELECT status FROM reports WHERE id = ${plain}`))[0].status === "dismissed");
 google.stop();
 // 偽の Google を止めたので、トークンの窓口に届かない
 const unreachable = await google.login(base, "user-c");

@@ -6,6 +6,7 @@ pub mod category;
 pub mod formats;
 #[cfg(feature = "release")]
 pub mod release;
+pub mod report;
 pub mod review;
 
 use serde::{Deserialize, Serialize};
