@@ -31,6 +31,7 @@ IME の辞書を共有する Web サービス。Cloudflare Workers（Rust）+ D1
 - 投稿の条件を変えたら、`web/src/legal.ts` の本文と改定日、`worker/src/write.rs` の `TERMS_VERSION` を一緒に変える。版が違う画面からの送信は断られ、新しい条件に同意してもらえる。
 - 定期実行の cron は `wrangler.toml` と `jobs.rs` の `WEEKLY`・`REVIEW` で同じ文字列にする。一致しない cron は版の生成として動く。
 - 2 列にする幅（60rem）は `web/src/main.ts` と `web/style.css` の両方にある。
+- `/api/v1/` のエンドポイント、引数、読み取りの回数制限、キャッシュの時間を変えたら、`web/src/developers.ts`（利用者向けの「API の使い方」）と `docs/design/api-endpoints.md`・`api-operations.md` も直す。
 - README の「カテゴリ」の SQL は `tests/e2e.ts` と `tests/e2e-ai.ts` が同じ文を確かめている。
 
 ## データの決まり
