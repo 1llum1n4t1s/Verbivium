@@ -135,6 +135,8 @@ body[data-tags] header .button.primary:hover { background: var(--tint-dark); }
   .side-foot .download-panel > :is(.help, ul, p) { color: var(--gold-soft); }
   .side-foot .download-panel > :is(p, ul) a { color: var(--ivory); }
   .side-foot .download-panel > .license-link > p { color: var(--gold-soft); }
+  /* ダウンロードは左の列で最初から見えているので、「ダウンロードへ移る」はキーボードで届いたときだけ見せる（押しても見た目が変わらないため） */
+  .button.jump:not(:focus) { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .side-foot details { padding-inline: 0.875rem; color: var(--ink); }
   .side-foot .button { padding-block: 0.25rem; line-height: 1.4; text-align: center; }
   .side-foot .download-panel > * > .button.primary, .side-foot .download-panel > .button.primary { border-color: var(--gold-soft); background: var(--gold-soft); color: var(--navy); }
