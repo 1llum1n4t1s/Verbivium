@@ -178,6 +178,7 @@ Google 側の設定（Google Cloud の「Google Auth Platform」）は次のと�
 - 承認済みのリダイレクト URI は `https://verbivium.com/api/site/auth/google/callback`
 - 公開状態は「本番環境」（テストのままだと、登録したテストユーザーしかログインできない）
 - 要求するスコープは `openid` だけ
+- 同意画面のユーザー サポートメールは `support@verbivium.com`。転送したメールが迷惑メールに入らないように、`verbivium.com` の SPF と DKIM の DNS レコードは消さない
 - クライアントは Google Cloud のプロジェクト `verbivium` の `verbivium-web`。値の正本は `secrets.json` の `verbivium.google_client_id` と `verbivium.google_client_secret`
 
 反映は、secret の登録、D1 の移行、配信の順に行う。secret は一度登録すれば、次からは要らない。
