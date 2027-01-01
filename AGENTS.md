@@ -14,6 +14,8 @@ IME の辞書を共有する Web サービス。Cloudflare Workers（Rust）+ D1
 | AI 検査、カテゴリの決定、指摘の判定 | `bun tests/e2e-ai.ts` | `.dev.vars` と `bun run build`。偽の AI と `wrangler dev` は自分で立てる |
 | API、投稿、版の生成 | `bun tests/e2e.ts` | README の「確認」のとおり、空の状態置き場で `wrangler dev` を動かす |
 
+画面を撮る、または使い捨ての状態で起動して `tests/e2e.ts` を流すときは、[.claude/skills/run-verbivium/SKILL.md](.claude/skills/run-verbivium/SKILL.md) の手順を使う。リポジトリの `.dev.vars` とローカル状態に触れずに済む。
+
 ## 本番に触れる操作
 
 - `wrangler.toml` は本番の設定で、`--remote`・`wrangler deploy`・`scripts/review-now.ts` は公開中のサービスに効く。依頼に含まれるときだけ使い、試すときは `--local` か `--persist-to` を使う。
