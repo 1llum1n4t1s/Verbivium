@@ -1,8 +1,5 @@
-//! ログインの判断のうち、通信に触れない部分。
-
 use serde::Deserialize;
 
-/// Google の ID トークンのうち、確かめる項目。
 #[derive(Deserialize)]
 pub struct Claims {
     pub iss: String,
@@ -12,8 +9,6 @@ pub struct Claims {
     pub sub: String,
 }
 
-/// 確認をすべて通ったときだけ、利用者 ID を返す。`now` は UNIX 秒。
-/// 署名は見ない（トークンの窓口から TLS で直接受け取ったものだけを渡すこと）。
 pub fn subject<'a>(claims: &'a Claims, client_id: &str, nonce: &str, now: i64) -> Option<&'a str> {
     let issuer = matches!(
         claims.iss.as_str(),
@@ -29,17 +24,14 @@ pub fn subject<'a>(claims: &'a Claims, client_id: &str, nonce: &str, now: i64) -
     .then_some(sub)
 }
 
-/// ログインの後の戻り先。外へは戻さない。
 pub fn return_path(value: &str) -> &'static str {
     if value == "/submit" { "/submit" } else { "/me" }
 }
 
-/// 手元の確認用の要求か。
 pub fn is_local(scheme: &str, host: &str) -> bool {
     scheme == "http" && matches!(host, "127.0.0.1" | "localhost")
 }
 
-/// 偽の Google を使ってよいときだけ、その基点を返す。手元の要求で、値が手元のポートのとき。
 pub fn test_base(local: bool, value: Option<&str>) -> Option<&str> {
     value.filter(|value| {
         local
@@ -49,7 +41,6 @@ pub fn test_base(local: bool, value: Option<&str>) -> Option<&str> {
     })
 }
 
-/// 本番は `__Host-` を付ける。手元の http では `Secure` を付けられないので外す。
 pub fn cookie_name(name: &str, local: bool) -> String {
     if local {
         name.to_string()
@@ -58,7 +49,6 @@ pub fn cookie_name(name: &str, local: bool) -> String {
     }
 }
 
-/// `Set-Cookie` の値。`max_age` が 0 なら消す。
 pub fn set_cookie(name: &str, value: &str, max_age: u32, local: bool) -> String {
     let secure = if local { "" } else { " Secure;" };
     format!(
@@ -67,7 +57,6 @@ pub fn set_cookie(name: &str, value: &str, max_age: u32, local: bool) -> String 
     )
 }
 
-/// `Cookie` ヘッダーから、名前が一致する値を取る。
 pub fn cookie_value<'a>(header: &'a str, name: &str) -> Option<&'a str> {
     header
         .split(';')

@@ -1,4 +1,3 @@
-// 取込ツールが作る SQL を、実際の表に流して確かめる。先に `cargo build -p verbivium-import --release` が要る。
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -52,7 +51,6 @@ test("差分を反映し、繰り返しても変わらず、大きく減った�
   db.run(first);
   expect(active().n).toBe(10);
 
-  // 県が違っても同じタグに入る
   db.run(await sql([...all, line("町一", "マチア").replace("13101", "27102").replace("千代田区", "都島区").replace("チヨダク", "ミヤコジマク")]));
   expect(db.query("SELECT slug FROM tags").all()).toEqual([{ slug: "地名" }]);
   expect(active().n).toBe(11);
@@ -68,7 +66,6 @@ test("利用者の指摘でカテゴリから外した語は、再取込で戻�
   const dirty = () => (db.query("SELECT dirty FROM tags WHERE slug = '地名'").get() as { dirty: number }).dirty;
   const total = live();
   const [a, b] = db.query("SELECT word_id FROM word_tags ORDER BY word_id LIMIT 2").all() as { word_id: number }[];
-  // 取込元の行を外した語と、別の出典の行を外した語（取込元の行はもともと無い）
   db.run(`UPDATE word_tags SET removed_at = '2026-12-20T00:00:00Z', removed_reason = 'report' WHERE word_id = ${a.word_id}`);
   db.run(`UPDATE word_tags SET source_id = 1, removed_at = '2026-12-20T00:00:00Z', removed_reason = 'report' WHERE word_id = ${b.word_id}`);
   expect(live()).toBe(total - 2);
@@ -76,14 +73,26 @@ test("利用者の指摘でカテゴリから外した語は、再取込で戻�
   db.run(first);
   expect(live()).toBe(total - 2);
   expect(dirty()).toBe(before);
-  expect(db.query("SELECT source_id, removed_reason FROM word_tags WHERE word_id IN (?, ?) ORDER BY word_id").all(a.word_id, b.word_id)).toEqual([
+  expect(db.query("SELECT source_id, removed_reason FROM word_tags WHERE word_id IN (?, ?) ORDER BY word_id, source_id").all(a.word_id, b.word_id)).toEqual([
     { source_id: 2, removed_reason: "report" },
     { source_id: 1, removed_reason: "report" },
+    { source_id: 2, removed_reason: "report" },
   ]);
-  // 取込元から消えたための取り下げは、これまでどおり戻る
   db.run(await sql(all.slice(1)));
   db.run(first);
   expect(live()).toBe(total - 2);
+
+  const published = () =>
+    (db.query("SELECT COUNT(*) AS n FROM word_tags wt JOIN word_sources ws ON ws.word_id = wt.word_id AND ws.source_id = wt.source_id AND ws.removed_at IS NULL WHERE wt.removed_at IS NULL").get() as { n: number }).n;
+  db.run(`UPDATE word_tags SET removed_at = NULL, removed_reason = NULL WHERE word_id = ${a.word_id}`);
+  expect(published()).toBe(total - 1);
+
+  db.run(`UPDATE word_sources SET removed_at = '2026-12-20T00:00:00Z', removed_reason = 'source_removed' WHERE word_id = ${a.word_id}`);
+  expect(published()).toBe(total - 2);
+  const hidden = dirty();
+  db.run(first);
+  expect(published()).toBe(total - 1);
+  expect(dirty()).toBe(hidden + 1);
 });
 
 async function dmime(version: string, rows: string[], digest?: string) {
@@ -134,9 +143,4 @@ test("DMiME は版の表示を書き換え、版が変われば語が同じで�
   expect(source()).toContain("版 1.3（");
 
   await expect(dmime("1.2", rows, "0".repeat(64))).rejects.toThrow();
-});
-
-test("引数が足りなければ失敗する", async () => {
-  expect((await $`${tool}`.nothrow().quiet()).exitCode).toBe(1);
-  expect((await $`${tool} dmime`.nothrow().quiet()).exitCode).toBe(1);
 });

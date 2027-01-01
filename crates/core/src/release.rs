@@ -1,5 +1,3 @@
-//! タグの版の配布ファイル（ZIP）を作る。
-
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
@@ -11,10 +9,8 @@ use zip::write::SimpleFileOptions;
 use crate::Word;
 use crate::formats::{self, Format};
 
-/// 1 ファイルの語数の上限。超えるタグは分割する。
 pub const WORDS_PER_PART: usize = 100_000;
 
-/// ライセンスの違う語を同じファイルに混ぜないためのまとまり。並びは優先順。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Group {
@@ -25,7 +21,6 @@ pub enum Group {
 }
 
 impl Group {
-    /// 宣言の順。番号（`as i64`）は、Worker の SQL の順位（CASE）と合わせる。
     pub const ALL: [Group; 4] = [Group::Open, Group::BySa, Group::Odbl, Group::Gpl];
 
     pub fn as_str(self) -> &'static str {
@@ -41,7 +36,6 @@ impl Group {
         Group::ALL.into_iter().find(|group| group.as_str() == text)
     }
 
-    /// 出典のライセンス ID が入るまとまり。知らない ID は配らない。
     pub fn of_license(id: &str) -> Option<Group> {
         match id {
             "CC0-1.0" | "JP-POST" => Some(Group::Open),
@@ -54,7 +48,6 @@ impl Group {
 }
 
 const GPL_ID: &str = "GPL-2.0-only";
-/// GPL-2.0 は、配るときに全文を添える（1 条）。DMiME v1.2 の LICENSE と同じ内容。
 const GPL_TEXT: &str = include_str!("../licenses/GPL-2.0.txt");
 
 pub fn license_url(id: &str) -> &'static str {
@@ -102,7 +95,6 @@ pub struct File {
     pub excluded: Vec<Excluded>,
 }
 
-/// 版の内容が変わったかを比べる値。語と品詞と出典だけで決まる。
 pub fn fingerprint(entries: &[Entry], sources: &[Source]) -> String {
     let mut hash = Sha256::new();
     for entry in entries {
@@ -116,10 +108,16 @@ pub fn fingerprint(entries: &[Entry], sources: &[Source]) -> String {
         }
     }
     for source in sources {
-        hash.update(source.name.as_bytes());
-        hash.update([0]);
-        hash.update(source.notice.as_bytes());
-        hash.update([0]);
+        for part in [
+            &source.name,
+            &source.url,
+            &source.license_id,
+            &source.attribution,
+            &source.notice,
+        ] {
+            hash.update(part.as_bytes());
+            hash.update([0]);
+        }
     }
     hex(&hash.finalize())
 }
@@ -175,7 +173,6 @@ fn zipped(name: &str, body: &[u8], sources: &[Source]) -> zip::result::ZipResult
     Ok(zip.finish()?.into_inner())
 }
 
-/// 書き出せる語と、除いた理由ごとの数に分ける。
 fn usable<'a>(format: &str, entries: &'a [Entry]) -> (Vec<&'a Entry>, Vec<Excluded>) {
     let mut excluded = BTreeMap::new();
     let kept = entries
@@ -203,7 +200,6 @@ fn body(format: &str, tag: &str, version: i64, entries: &[&Entry]) -> (String, V
         "google" => Format::Google,
         "atok" => Format::Atok,
         _ => {
-            // 大きいタグでメモリを使い切らないよう、中間の木を作らずに直接書き出す
             #[derive(Serialize)]
             struct Words<'a> {
                 format_version: u8,
@@ -225,7 +221,6 @@ fn body(format: &str, tag: &str, version: i64, entries: &[&Entry]) -> (String, V
     (format!("{format}.txt"), formats::generate(ime, &words))
 }
 
-/// 1 まとまり分の全形式のファイルを作る。
 pub fn build(
     tag: &str,
     version: i64,
@@ -249,4 +244,33 @@ pub fn build(
         }
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_covers_every_value_in_sources_text() {
+        let source = Source {
+            name: "名前".into(),
+            url: "https://example.com".into(),
+            license_id: "CC0-1.0".into(),
+            attribution: "表示".into(),
+            notice: "説明".into(),
+        };
+        let base = fingerprint(&[], std::slice::from_ref(&source));
+        let changes: [fn(&mut Source); 5] = [
+            |s| s.name.push('x'),
+            |s| s.url.push('x'),
+            |s| s.license_id.push('x'),
+            |s| s.attribution.push('x'),
+            |s| s.notice.push('x'),
+        ];
+        for (index, change) in changes.iter().enumerate() {
+            let mut changed = source.clone();
+            change(&mut changed);
+            assert_ne!(fingerprint(&[], &[changed]), base, "{index}");
+        }
+    }
 }

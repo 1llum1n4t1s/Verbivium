@@ -1,12 +1,8 @@
-// 投稿用 URL（`#v=1&data=…&via=…`）の読み取り。
-
 export interface Linked {
-  /** `tags` は旧形式。カテゴリを選ぶ手掛かりにだけ使う（`pickCategory`）。 */
   words: { reading: string; surface: string; pos: string; category: string; tags: string[] }[];
   via: string;
 }
 
-/** 読めない内容は、語が無いものにする。 */
 export function parseFragment(hash: string, positions: Record<string, string>): Linked {
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const data = params.get("data");

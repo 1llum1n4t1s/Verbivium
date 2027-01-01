@@ -1,5 +1,3 @@
-//! 投稿・取り下げ・指摘・管理。
-
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,27 +16,20 @@ use crate::http::{
 };
 use crate::jobs::{canonical, lineage, removal_statements, scope_out};
 
-/// ログインして登録した行の `withdraw_token_hash`。鍵は発行しない。
 const ACCOUNT: &str = "account";
 
 pub const TERMS_VERSION: &str = "2026-12-20.1";
-/// 1 つの投稿元からの指摘は、24 時間でこの件数まで。
 const MAX_REPORTS_PER_DAY: i64 = 20;
-/// 同じ指摘は、この日数の間は 1 件にする（open か held の間は、期間を問わない）。
 const REPORT_REPEAT_DAYS: i64 = 30;
-/// 1 回の送信の上限と、利用者ごと・投稿元ごとの 24 時間の上限。
 pub const MAX_BATCH: usize = 50_000;
 const MAX_PER_DAY: i64 = 100_000;
 const MAX_BODY: usize = 1024 * 1024;
-/// 送信だけは、上限の語数が入る大きさまで受ける。
 const MAX_SUBMISSION_BODY: usize = 10 * MAX_BODY;
-/// INSERT 1 文に入れる語数と大きさ。D1 の束縛値は 2 MB まで。
 const CHUNK_WORDS: usize = 1000;
 const CHUNK_BYTES: usize = 1_500_000;
 
 pub const NEXT_CHECK: &str = "strftime('%Y-%m-%dT00:00:00Z','now','+1 day','weekday 1')";
 pub const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
-/// 前後を比べる時刻。秒では同じになるので、ミリ秒まで持つ。
 pub const PRECISE_NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 
 async fn body<T: serde::de::DeserializeOwned>(req: &mut Request, limit: usize) -> Result<T> {
@@ -77,7 +68,6 @@ pub fn secret(env: &Env, name: &str) -> Result<String> {
         .ok_or_else(|| ApiError::new(503, "unavailable", "この操作はまだ使えません"))
 }
 
-/// 投稿元は、IP アドレスそのものではなく鍵付きハッシュで記録する。
 pub fn source_hash(req: &Request, env: &Env) -> Result<String> {
     let ip = req.headers().get("CF-Connecting-IP")?.unwrap_or_default();
     let mut mac = Hmac::<Sha256>::new_from_slice(secret(env, "IP_HASH_KEY")?.as_bytes())
@@ -128,7 +118,6 @@ struct SubmittedWord {
     reading: String,
     surface: String,
     pos: Pos,
-    /// カテゴリの slug か、一覧に無いときの希望の名前の、どちらか一方。
     category: Option<String>,
     category_request: Option<String>,
 }
@@ -144,7 +133,6 @@ struct Stored {
     code: Option<&'static str>,
 }
 
-/// 入れるカテゴリの slug か、まだ一覧に無い希望の名前を返す。
 fn chosen(
     word: &SubmittedWord,
     categories: &[Category],
@@ -172,7 +160,6 @@ fn chosen(
     Ok((index.map(|i| categories[i].slug.clone()), request))
 }
 
-/// 機械検査。使えない語は理由を付けて記録し、内容は残さない。
 fn check(index: usize, word: &SubmittedWord, categories: &[Category]) -> Stored {
     let checked = (|| {
         if looks_private(&word.surface) || looks_private(&word.reading) {
@@ -191,14 +178,12 @@ fn check(index: usize, word: &SubmittedWord, categories: &[Category]) -> Stored 
         reading,
         surface,
         pos: word.pos.as_str(),
-        // カテゴリは 1 つ。決まっていなければ空の配列
         tags: json!(slug.into_iter().collect::<Vec<_>>()).to_string(),
         request,
         code,
     }
 }
 
-/// INSERT 1 文ずつに渡す JSON の配列に分ける。
 fn chunks(stored: &[Stored]) -> Result<Vec<String>> {
     let mut chunks = Vec::new();
     let mut current = String::new();
@@ -250,25 +235,27 @@ pub async fn submit(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
         .filter(|c| !c.is_control())
         .take(50)
         .collect();
-    // 1 つの batch にまとめるので、全部入るか、何も入らないかになる。
-    // ログインの確認の後にアカウントが消えていたら、持ち主のいない行を作らない。
-    // 1 日の上限も同じ文で確かめ、同時に送って超えられないようにする
     let recent = "created_at > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day') AND batch_id <> ?1";
     let room = MAX_PER_DAY - submission.words.len() as i64;
     let insert = format!(
         "INSERT INTO submissions (batch_id, idx, source_hash, withdraw_token_hash, reading, surface, pos, tags, category_request, terms_version, status, reject_code, via, created_at, user_id) \
          SELECT ?1, json_extract(value, '$.idx'), ?2, '{ACCOUNT}', json_extract(value, '$.reading'), json_extract(value, '$.surface'), json_extract(value, '$.pos'), json_extract(value, '$.tags'), json_extract(value, '$.request'), ?3, \
-         CASE WHEN json_extract(value, '$.code') IS NULL THEN 'queued' ELSE 'rejected' END, json_extract(value, '$.code'), ?4, {NOW}, ?6 FROM json_each(?5) \
-         WHERE EXISTS (SELECT 1 FROM users WHERE id = ?6) \
+         CASE WHEN json_extract(value, '$.code') IS NULL THEN 'queued' ELSE 'rejected' END, json_extract(value, '$.code'), ?4, {NOW}, ?6 FROM json_each(?5) "
+    );
+    let first = format!(
+        "{insert}WHERE EXISTS (SELECT 1 FROM users WHERE id = ?6) \
          AND (SELECT COUNT(*) FROM submissions WHERE source_hash = ?2 AND {recent}) <= {room} \
          AND (SELECT COUNT(*) FROM submissions WHERE user_id = ?6 AND {recent}) <= {room}"
     );
+    let rest = format!("{insert}WHERE EXISTS (SELECT 1 FROM submissions WHERE batch_id = ?1)");
+    let next = next_check(db).await?;
     let statements = chunks(&stored)?
         .iter()
-        .map(|items| {
+        .enumerate()
+        .map(|(i, items)| {
             statement(
                 db,
-                &insert,
+                if i == 0 { &first } else { &rest },
                 &[
                     text(&batch_id),
                     text(&source),
@@ -286,7 +273,6 @@ pub async fn submit(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
         None => None,
     };
     if changed.unwrap_or(0) == 0 {
-        // アカウントが残っていれば、止めたのは 1 日の上限
         auth::require(req, db).await?;
         return Err(ApiError::new(
             429,
@@ -294,7 +280,6 @@ pub async fn submit(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
             "投稿の上限に達しました。時間を置いてください",
         ));
     }
-    let next = next_check(db).await?;
     let rejected: Vec<Value> = stored
         .iter()
         .filter_map(|s| s.code.map(|code| json!({"index": s.idx, "code": code})))
@@ -310,7 +295,6 @@ pub async fn submit(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
     )
 }
 
-/// 次に投稿を検査する時刻。
 pub async fn next_check(db: &D1Database) -> Result<Option<String>> {
     #[derive(Deserialize)]
     struct Next {
@@ -337,8 +321,6 @@ pub async fn status(db: &D1Database, batch_id: &str) -> Result<Response> {
 }
 
 pub async fn status_value(db: &D1Database, batch_id: &str) -> Result<Value> {
-    // 公開された版は、検査の後に最初に作られた版。別名に投稿した語は、統合先の版のうち、
-    // その語が統合先に入っていたものを選ぶ
     let published = "FROM json_each(s.tags) j JOIN tags a ON a.slug = j.value JOIN tags t ON t.id = COALESCE(a.alias_of, a.id) AND t.status = 'public' JOIN tag_releases r ON r.tag_id = t.id AND r.snapshot_at >= s.checked_at \
 WHERE s.status = 'accepted' AND (a.alias_of IS NULL OR EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = s.word_id AND wt.tag_id = t.id AND substr(wt.added_at, 1, 19) <= substr(r.snapshot_at, 1, 19))) ORDER BY r.version LIMIT 1";
     let found: Vec<StatusRow> = rows(
@@ -375,16 +357,30 @@ WHERE s.status = 'accepted' AND (a.alias_of IS NULL OR EXISTS (SELECT 1 FROM wor
     )
 }
 
-/// 利用者の投稿で付いたタグのうち、残る投稿が無くなったもの。
-/// 別名は統合先と同じタグとして数えるので、残してある別名の行も一緒に消える。
-/// 子に入れた投稿は親にも入っているので、どちらの側も親まで含めて数える。
-const ORPHANED: &str = "word_tags.source_id = 1 AND word_tags.removed_at IS NULL \
-AND word_tags.word_id IN (SELECT word_id FROM submissions WHERE batch_id = ?1) \
-AND (word_tags.word_id, (SELECT COALESCE(alias_of, id) FROM tags WHERE id = word_tags.tag_id)) IN (SELECT w.word_id, c.id FROM submissions w, json_each(w.tags) k JOIN tags t ON t.slug = k.value \
-JOIN tags c ON c.id IN (COALESCE(t.alias_of, t.id), (SELECT p.parent_id FROM tags p WHERE p.id = COALESCE(t.alias_of, t.id))) \
-WHERE w.batch_id = ?1 AND w.status = 'withdrawn' AND w.word_id IS NOT NULL) \
-AND NOT EXISTS (SELECT 1 FROM submissions s, json_each(s.tags) j JOIN tags g ON g.slug = j.value \
-WHERE s.word_id = word_tags.word_id AND s.status = 'accepted' AND (SELECT COALESCE(alias_of, id) FROM tags WHERE id = word_tags.tag_id) IN (COALESCE(g.alias_of, g.id), (SELECT p.parent_id FROM tags p WHERE p.id = COALESCE(g.alias_of, g.id))))";
+fn orphaned() -> String {
+    format!(
+        "word_tags.source_id = 1 AND word_tags.removed_at IS NULL \
+         AND word_tags.word_id IN (SELECT word_id FROM submissions WHERE batch_id = ?1) \
+         AND (word_tags.word_id, (SELECT COALESCE(alias_of, id) FROM tags WHERE id = word_tags.tag_id)) IN (SELECT w.word_id, c.id FROM submissions w, json_each(w.tags) k JOIN tags t ON t.slug = k.value \
+         JOIN tags c ON c.id IN (COALESCE(t.alias_of, t.id), (SELECT p.parent_id FROM tags p WHERE p.id = COALESCE(t.alias_of, t.id))) \
+         WHERE w.batch_id = ?1 AND w.status = 'withdrawn' AND w.word_id IS NOT NULL) \
+         AND NOT {}",
+        accepted_post_in("word_tags.word_id", &canonical("word_tags.tag_id"))
+    )
+}
+
+fn accepted_post_in(word: &str, tag: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM submissions s, json_each(s.tags) j JOIN tags g ON g.slug = j.value \
+         WHERE s.word_id = {word} AND s.status = 'accepted' AND {tag} IN (COALESCE(g.alias_of, g.id), (SELECT p.parent_id FROM tags p WHERE p.id = COALESCE(g.alias_of, g.id))))"
+    )
+}
+
+fn accepted_post(word: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM submissions s WHERE s.word_id = {word} AND s.status = 'accepted')"
+    )
+}
 
 pub async fn withdraw(req: &mut Request, db: &D1Database, batch_id: &str) -> Result<Response> {
     let token = req
@@ -404,7 +400,6 @@ pub async fn withdraw(req: &mut Request, db: &D1Database, batch_id: &str) -> Res
     )
     .await?
     .ok_or_else(ApiError::not_found)?;
-    // ログインして登録した分は、アカウントを消した後も鍵では取り下げられない
     if stored.user_id.is_some()
         || stored.withdraw_token_hash == ACCOUNT
         || stored.withdraw_token_hash != hex(&Sha256::digest(token.as_bytes()))
@@ -420,7 +415,6 @@ pub async fn withdraw(req: &mut Request, db: &D1Database, batch_id: &str) -> Res
     status(db, batch_id).await
 }
 
-/// 取り下げる語の番号。省くと全部。
 pub async fn withdraw_items(req: &mut Request) -> Result<Option<Vec<i64>>> {
     #[derive(Deserialize)]
     struct Body {
@@ -429,7 +423,6 @@ pub async fn withdraw_items(req: &mut Request) -> Result<Option<Vec<i64>>> {
     Ok(body::<Body>(req, MAX_BODY).await?.items)
 }
 
-/// 取り下げる権限は、呼ぶ側が確かめる。
 pub async fn withdraw_batch(
     db: &D1Database,
     batch_id: &str,
@@ -437,6 +430,7 @@ pub async fn withdraw_batch(
 ) -> Result<()> {
     let items = items.map_or_else(|| "null".to_string(), |i| json!(i).to_string());
     let batch = [text(batch_id)];
+    let orphaned = orphaned();
     db.batch(vec![
         statement(
             db,
@@ -445,12 +439,12 @@ pub async fn withdraw_batch(
         )?,
         statement(
             db,
-            &format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id IN (SELECT tag_id FROM word_tags WHERE {ORPHANED})"),
+            &format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id IN (SELECT tag_id FROM word_tags WHERE {orphaned})"),
             &batch,
         )?,
         statement(
             db,
-            &format!("UPDATE word_tags SET removed_at = {NOW}, removed_reason = 'withdrawn' WHERE {ORPHANED}"),
+            &format!("UPDATE word_tags SET removed_at = {NOW}, removed_reason = 'withdrawn' WHERE {orphaned}"),
             &batch,
         )?,
         statement(
@@ -458,11 +452,12 @@ pub async fn withdraw_batch(
             &format!(
                 "UPDATE word_sources SET removed_at = {NOW}, removed_reason = 'withdrawn' WHERE source_id = 1 AND removed_at IS NULL \
                  AND word_id IN (SELECT word_id FROM submissions WHERE batch_id = ?1 AND status = 'withdrawn' AND word_id IS NOT NULL) \
-                 AND NOT EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = word_sources.word_id AND wt.source_id = 1 AND wt.removed_at IS NULL)"
+                 AND NOT EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = word_sources.word_id AND wt.source_id = 1 AND wt.removed_at IS NULL) \
+                 AND NOT {}",
+                accepted_post("word_sources.word_id")
             ),
             &batch,
         )?,
-        // 取り下げた内容は残さない（上の文がタグを読むので、最後に消す）
         statement(
             db,
             "UPDATE submissions SET reading = '', surface = '', tags = '[]', category_request = NULL WHERE batch_id = ?1 AND status = 'withdrawn'",
@@ -473,17 +468,13 @@ pub async fn withdraw_batch(
     Ok(())
 }
 
-/// 語への指摘を受ける。AI が判定して処理する（`jobs::reports`）。
 pub async fn report(req: &mut Request, env: &Env, db: &D1Database) -> Result<Response> {
     #[derive(Deserialize)]
     struct Body {
         word_id: String,
         kind: Option<String>,
-        /// 画面の「カテゴリが違う」で選んだカテゴリの slug。
         tag: Option<String>,
-        /// くわしい内容。「その他」では必須。
         detail: Option<String>,
-        /// 古い画面（キャッシュに残った main.js）の形。
         reason: Option<String>,
         turnstile_token: String,
     }
@@ -492,7 +483,6 @@ pub async fn report(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
         .word_id
         .parse()
         .map_err(|_| ApiError::invalid("word_id が正しくありません"))?;
-    // 古い形は、AI に渡さず運営者が見る（held）
     let (kind, detail, status) = match (&report.kind, &report.reason) {
         (Some(kind), _) => {
             let kind = Kind::parse(kind)
@@ -517,7 +507,6 @@ pub async fn report(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
         }
         (None, None) => return Err(ApiError::invalid("指摘の種類を選んでください")),
     };
-    // category 以外の種類に付いた tag は捨てる
     let tag = match kind {
         Some(Kind::Category) => Some(
             report
@@ -538,7 +527,6 @@ pub async fn report(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
     row::<Id>(db, "SELECT id FROM words WHERE id = ?1", &[number(word_id)])
         .await?
         .ok_or_else(ApiError::not_found)?;
-    // 別名の slug は正本に直す。公開中で、その語が今入っているカテゴリだけ指摘できる
     let tag_id = match tag {
         Some(slug) => {
             let not_in = || ApiError::invalid("この語はそのカテゴリに入っていません");
@@ -554,14 +542,12 @@ pub async fn report(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
         }
         None => None,
     };
-    // 同じ投稿元の指摘は 24 時間で上限まで。同じ（語, 種類, カテゴリ）は、検査中か保留の間と、30 日以内は入れない。
-    // どちらも INSERT の条件に入れ、同時に送っても超えないようにする
     let day = "strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')";
     let inserted = statement(
         db,
-        &format!("INSERT INTO reports (word_id, kind, tag_id, reason, source_hash, status, created_at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, {NOW} \
+        &format!("INSERT INTO reports (word_id, kind, tag_id, reason, source_hash, status, created_at) SELECT ?1, ?2, {tag_now}, ?4, ?5, ?6, {NOW} \
                   WHERE (SELECT COUNT(*) FROM reports WHERE source_hash = ?5 AND created_at > {day}) < {MAX_REPORTS_PER_DAY} \
-                  AND NOT EXISTS (SELECT 1 FROM reports WHERE word_id = ?1 AND source_hash = ?5 AND kind IS ?2 AND tag_id IS ?3 AND (status IN ('open', 'held') OR created_at > strftime('%Y-%m-%dT%H:%M:%SZ','now','-{REPORT_REPEAT_DAYS} days')))"),
+                  AND NOT EXISTS (SELECT 1 FROM reports WHERE word_id = ?1 AND source_hash = ?5 AND kind IS ?2 AND tag_id IS {tag_now} AND (status IN ('open', 'held') OR created_at > strftime('%Y-%m-%dT%H:%M:%SZ','now','-{REPORT_REPEAT_DAYS} days')))", tag_now = canonical("?3")),
         &[
             number(word_id),
             kind.map_or(JsValue::NULL, |kind| text(kind.as_str())),
@@ -574,7 +560,6 @@ pub async fn report(req: &mut Request, env: &Env, db: &D1Database) -> Result<Res
     .run()
     .await?;
     if inserted.meta()?.and_then(|meta| meta.changes).unwrap_or(0) == 0 {
-        // 入らなかったのが上限なら断り、重複なら受け付けたことにする
         #[derive(Deserialize)]
         struct Count {
             n: i64,
@@ -609,7 +594,6 @@ fn authorize_admin(req: &Request, env: &Env) -> Result<()> {
     }
     let given = req.headers().get("Authorization")?.unwrap_or_default();
     let given = given.strip_prefix("Bearer ").unwrap_or_default();
-    // ハッシュ同士を比べ、一致した長さが時間に出ないようにする
     if Sha256::digest(given.as_bytes()) == Sha256::digest(expected.as_bytes()) {
         Ok(())
     } else {
@@ -617,10 +601,8 @@ fn authorize_admin(req: &Request, env: &Env) -> Result<()> {
     }
 }
 
-/// 管理者が上書きする前の、AI の判定（`v`）。すでに管理者が判定した行は、そのときの記録を引き継ぐ。
 const PREVIOUS_AI: &str = "CASE WHEN json_extract(check_result, '$.by') = 'admin' THEN json_extract(check_result, '$.ai') ELSE json_extract(check_result, '$.v') END";
 
-/// 管理者が判定した行の記録。`v` は当てた処理で、戻すときの範囲の手がかりになる。
 fn admin_record(action: &str) -> String {
     format!(
         "CASE WHEN {PREVIOUS_AI} IS NULL THEN json_object('by', 'admin', 'v', '{action}') ELSE json_object('by', 'admin', 'v', '{action}', 'ai', {PREVIOUS_AI}) END"
@@ -647,14 +629,12 @@ async fn set_hidden(db: &D1Database, id: &str, hidden: bool) -> Result<Response>
         )?,
     ];
     if !hidden {
-        // AI や管理者が非公開にした語を公開に戻したので、その判定は覆した記録にする
         statements.push(statement(
             db,
             &format!("UPDATE reports SET status = 'dismissed', checked_at = {NOW}, check_result = {} WHERE word_id = ?1 AND status = 'accepted' AND json_extract(check_result, '$.v') = 'hide'", admin_record("keep")),
             &[number(id)],
         )?);
     }
-    // AI が処理した記録は上書きしない
     statements.push(statement(
         db,
         "UPDATE reports SET status = 'closed' WHERE word_id = ?1 AND status IN ('open', 'held')",
@@ -664,8 +644,6 @@ async fn set_hidden(db: &D1Database, id: &str, hidden: bool) -> Result<Response>
     private_json(200, &json!({"ok": true}))
 }
 
-/// タグを別のタグの別名にする。元の `word_tags` は消さず、統合先へ写す。写した行の
-/// `added_at` は元タグの `merged_at` と同じにするので、戻すときに見分けられる。
 async fn alias(req: &mut Request, db: &D1Database, slug: &str) -> Result<Response> {
     #[derive(Deserialize)]
     struct Body {
@@ -699,7 +677,6 @@ async fn alias(req: &mut Request, db: &D1Database, slug: &str) -> Result<Respons
         Some(current) if current == target.id => {}
         Some(_) => return Err(ApiError::invalid("すでに別のタグへ統合しています")),
         None => {
-            // 親の辞書の行は付け替えないので、上下関係が変わる統合はできない
             let child: Option<Value> = row(
                 db,
                 "SELECT 1 AS found FROM tags WHERE parent_id = ?1 AND alias_of IS NULL LIMIT 1",
@@ -729,10 +706,7 @@ async fn alias(req: &mut Request, db: &D1Database, slug: &str) -> Result<Respons
     private_json(200, &json!({"ok": true, "to": to, "aliases": aliases}))
 }
 
-/// `source` を `target` の別名にする。どの文も両方がまだ別名でないことを条件にするので、
-/// 同時に呼ばれても一度しか反映されない。
 async fn merge(db: &D1Database, source: i64, target: i64) -> Result<()> {
-    // 取込は元の slug の行だけを更新するので、写した行が古いまま残ってしまう
     let imported: Option<Value> = row(
         db,
         "SELECT 1 AS found FROM word_tags WHERE tag_id = ?1 AND source_id <> 1 LIMIT 1",
@@ -742,13 +716,11 @@ async fn merge(db: &D1Database, source: i64, target: i64) -> Result<()> {
     if imported.is_some() {
         return Err(ApiError::invalid("取込元の語があるタグは統合できません"));
     }
-    // 確かめた後に子が作られた統合元も、反映しない
     const FREE: &str = "(SELECT COUNT(*) FROM tags WHERE id IN (?1, ?2) AND alias_of IS NULL) = 2 \
                         AND NOT EXISTS (SELECT 1 FROM tags WHERE parent_id = ?1 AND alias_of IS NULL)";
     let both = [number(source), number(target)];
     let statements = [
         format!("UPDATE tags SET merged_at = {PRECISE_NOW} WHERE id = ?1 AND {FREE}"),
-        // 統合先で消えていた行は戻す。生きている行は変えない。利用者の指摘で外した（語, 統合先）は戻さない
         format!(
             "INSERT INTO word_tags (word_id, tag_id, source_id, added_at) SELECT word_id, ?2, source_id, (SELECT merged_at FROM tags WHERE id = ?1) FROM word_tags WHERE tag_id = ?1 AND removed_at IS NULL AND {FREE} \
              AND NOT EXISTS (SELECT 1 FROM word_tags r WHERE r.word_id = word_tags.word_id AND r.removed_reason = 'report' AND {} = ?2) \
@@ -756,7 +728,7 @@ async fn merge(db: &D1Database, source: i64, target: i64) -> Result<()> {
             canonical("r.tag_id")
         ),
         format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id = ?2 AND {FREE}"),
-        // 別名は 1 段しかたどらないので、元タグの別名は統合先へ付け替える
+        format!("UPDATE reports SET tag_id = ?2 WHERE (tag_id = ?1 OR tag_id IN (SELECT id FROM tags WHERE alias_of = ?1)) AND {FREE}"),
         format!("UPDATE tags SET alias_of = ?2 WHERE alias_of = ?1 AND {FREE}"),
         format!("UPDATE tags SET alias_of = ?2 WHERE id = ?1 AND {FREE}"),
     ]
@@ -780,7 +752,6 @@ async fn merge(db: &D1Database, source: i64, target: i64) -> Result<()> {
     Ok(())
 }
 
-/// 管理の一覧に出す指摘。最大 200 件。
 async fn reports_of(db: &D1Database, filter: &str, order: &str) -> Result<Vec<Value>> {
     #[derive(Deserialize)]
     struct Found {
@@ -826,8 +797,6 @@ async fn reports_of(db: &D1Database, filter: &str, order: &str) -> Result<Vec<Va
         .collect())
 }
 
-/// 指摘の処理を管理者が決める。その系統（非公開は語、カテゴリは語とカテゴリ）で当てた処理を戻し、
-/// 選んだ処理を当て、系統の指摘に管理者の判定を残す。何度呼んでも同じ結果になる。
 async fn decide(req: &mut Request, db: &D1Database, id: &str) -> Result<Response> {
     #[derive(Deserialize)]
     struct Body {
@@ -838,7 +807,6 @@ async fn decide(req: &mut Request, db: &D1Database, id: &str) -> Result<Response
         word_id: i64,
         kind: Option<String>,
         tag_id: Option<i64>,
-        /// 指摘されたカテゴリの親。子でなければ無い。
         parent_id: Option<i64>,
     }
     let id: i64 = id.parse().map_err(|_| ApiError::not_found())?;
@@ -869,54 +837,79 @@ async fn decide(req: &mut Request, db: &D1Database, id: &str) -> Result<Response
     let word = target.word_id;
     let lin = tag.unwrap_or(0);
     let lineage_of = |table: &str| format!("{} = {lin}", lineage(table));
-    // この系統で、すでにその処理が当たっている
     let applied = |v: &str| {
         format!(
             "EXISTS (SELECT 1 FROM reports a WHERE a.word_id = {word} AND {} AND a.status = 'accepted' AND json_extract(a.check_result, '$.v') = '{v}')",
             lineage_of("a")
         )
     };
-    let mut statements = Vec::new();
-    // 非公開を戻す
+    let word_id = word.to_string();
+    let held_by_other = |tag: i64, tag_of: &str| {
+        format!(
+            "NOT EXISTS (SELECT 1 FROM reports o WHERE o.word_id = {word} AND o.kind = 'category' AND o.tag_id <> {tag} AND o.status = 'accepted' AND ((json_extract(o.check_result, '$.v') = 'parent' AND {tag_of} = o.tag_id) OR (json_extract(o.check_result, '$.v') = 'out' AND {tag_of} IN ({}))))",
+            scope_out("o.tag_id")
+        )
+    };
+    let removals = |tag: i64| {
+        [
+            ("out", scope_out(&tag.to_string())),
+            ("parent", format!("SELECT {tag}")),
+        ]
+    };
+    let row_tag = canonical("word_tags.tag_id");
+    let supported = |table: &str, tag_of: &str| {
+        format!(
+            "CASE WHEN {table}.source_id = 1 THEN {} ELSE EXISTS (SELECT 1 FROM word_sources live WHERE live.word_id = {word} AND live.source_id = {table}.source_id AND live.removed_at IS NULL) END",
+            accepted_post_in(&word_id, tag_of)
+        )
+    };
+    let same_tag = target.tag_id.map_or("tag_id IS NULL".to_string(), |tag| {
+        format!("tag_id = {tag}")
+    });
+    let mut statements = vec![statement(
+        db,
+        &format!(
+            "SELECT json(CASE WHEN EXISTS (SELECT 1 FROM reports WHERE id = {id} AND {same_tag}) THEN '1' ELSE 'moved' END)"
+        ),
+        &[],
+    )?];
     let hidden_by_report = format!(
         "EXISTS (SELECT 1 FROM words WHERE id = {word} AND hidden_at IS NOT NULL AND hidden_reason = 'report')"
     );
+    let hidden_by_other = format!(
+        "EXISTS (SELECT 1 FROM reports o WHERE o.word_id = {word} AND {} <> {lin} AND o.status = 'accepted' AND json_extract(o.check_result, '$.v') = 'hide')",
+        lineage("o")
+    );
     statements.push(statement(
         db,
-        &format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id IN (SELECT tag_id FROM word_tags WHERE word_id = {word}) AND {hidden_by_report} AND {}", applied("hide")),
+        &format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id IN (SELECT tag_id FROM word_tags WHERE word_id = {word}) AND {hidden_by_report} AND NOT {hidden_by_other} AND {}", applied("hide")),
         &[],
     )?);
     statements.push(statement(
         db,
-        &format!("UPDATE words SET hidden_at = NULL, hidden_reason = NULL WHERE id = {word} AND hidden_reason = 'report' AND {}", applied("hide")),
+        &format!("UPDATE words SET hidden_at = NULL, hidden_reason = NULL WHERE id = {word} AND hidden_reason = 'report' AND NOT {hidden_by_other} AND {}", applied("hide")),
         &[],
     )?);
-    // 外したカテゴリを戻す。当てた処理ごとに、その範囲の report の行だけ
-    // ほかの系統で accepted のまま、そのカテゴリを外している範囲は、戻さない
     if let Some(tag) = tag {
-        let held_by_other = |tag_of: &str| {
-            format!(
-                "NOT EXISTS (SELECT 1 FROM reports o WHERE o.word_id = {word} AND o.kind = 'category' AND o.tag_id <> {tag} AND o.status = 'accepted' AND ((json_extract(o.check_result, '$.v') = 'parent' AND {tag_of} = o.tag_id) OR (json_extract(o.check_result, '$.v') = 'out' AND {tag_of} IN ({}))))",
-                scope_out("o.tag_id")
-            )
-        };
-        for (v, scope) in [
-            ("out", scope_out(&tag.to_string())),
-            ("parent", format!("SELECT {tag}")),
-        ] {
+        for (v, scope) in removals(tag) {
             statements.push(statement(
                 db,
-                &format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id IN ({scope}) AND EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = {word} AND wt.removed_reason = 'report' AND wt.removed_at IS NOT NULL AND {} = tags.id) AND {} AND {}", canonical("wt.tag_id"), held_by_other("tags.id"), applied(v)),
+                &format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id IN ({scope}) AND EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = {word} AND wt.removed_reason = 'report' AND wt.removed_at IS NOT NULL AND {} = tags.id AND {}) AND {} AND {}", canonical("wt.tag_id"), supported("wt", "tags.id"), held_by_other(tag, "tags.id"), applied(v)),
                 &[],
             )?);
             statements.push(statement(
                 db,
-                &format!("UPDATE word_tags SET removed_at = NULL, removed_reason = NULL WHERE word_id = {word} AND removed_reason = 'report' AND {} IN ({scope}) AND {} AND {}", canonical("word_tags.tag_id"), held_by_other(&canonical("word_tags.tag_id")), applied(v)),
+                &format!("UPDATE word_tags SET removed_at = NULL, removed_reason = NULL WHERE word_id = {word} AND removed_reason = 'report' AND {row_tag} IN ({scope}) AND {} AND {} AND {}", supported("word_tags", &row_tag), held_by_other(tag, &row_tag), applied(v)),
+                &[],
+            )?);
+            statements.push(statement(
+                db,
+                &format!("INSERT INTO word_tags (word_id, tag_id, source_id, added_at) SELECT word_tags.word_id, merged.alias_of, word_tags.source_id, {NOW} FROM word_tags JOIN tags merged ON merged.id = word_tags.tag_id WHERE word_tags.word_id = {word} AND word_tags.source_id = 1 AND word_tags.removed_at IS NULL AND merged.alias_of IN ({scope}) AND {} AND {} AND {} \
+                          ON CONFLICT (word_id, tag_id, source_id) DO UPDATE SET added_at = excluded.added_at, removed_at = NULL, removed_reason = NULL WHERE word_tags.removed_at IS NOT NULL", accepted_post_in(&word_id, "merged.alias_of"), held_by_other(tag, "merged.alias_of"), applied(v)),
                 &[],
             )?);
         }
     }
-    // 選んだ処理を当てる
     match (code, tag) {
         (Code::Hide, _) => {
             statements.push(statement(
@@ -938,7 +931,37 @@ async fn decide(req: &mut Request, db: &D1Database, id: &str) -> Result<Response
         }
         _ => {}
     }
-    // 系統の指摘に、管理者の判定を残す
+    if let Some(tag) = tag {
+        let removed_now = match code {
+            Code::Out => scope_out(&tag.to_string()),
+            Code::Parent => format!("SELECT {tag}"),
+            _ => "SELECT 0 WHERE 0".to_string(),
+        };
+        let lifted = removals(tag)
+            .map(|(v, scope)| format!("({row_tag} IN ({scope}) AND {})", applied(v)))
+            .join(" OR ");
+        statements.push(statement(
+            db,
+            &format!("UPDATE word_tags SET removed_reason = CASE WHEN source_id = 1 THEN 'withdrawn' ELSE 'source_removed' END WHERE word_id = {word} AND removed_reason = 'report' AND removed_at IS NOT NULL AND NOT {} AND {row_tag} NOT IN ({removed_now}) AND {} AND ({lifted})", supported("word_tags", &row_tag), held_by_other(tag, &row_tag)),
+            &[],
+        )?);
+    }
+    let unsourced = format!(
+        "EXISTS (SELECT 1 FROM word_sources WHERE word_id = {word} AND source_id = 1 AND removed_at IS NOT NULL) AND {}",
+        accepted_post(&word_id)
+    );
+    let live_rows =
+        format!("FROM word_tags WHERE word_id = {word} AND source_id = 1 AND removed_at IS NULL");
+    statements.push(statement(
+        db,
+        &format!("UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE id IN (SELECT {row_tag} {live_rows}) AND {unsourced}"),
+        &[],
+    )?);
+    statements.push(statement(
+        db,
+        &format!("UPDATE word_sources SET removed_at = NULL, removed_reason = NULL WHERE word_id = {word} AND source_id = 1 AND EXISTS (SELECT 1 {live_rows}) AND {}", accepted_post(&word_id)),
+        &[],
+    )?);
     let status = if code == Code::Keep {
         "dismissed"
     } else {
@@ -963,14 +986,12 @@ pub async fn admin(
     let post = req.method() == Method::Post;
     match path {
         ["pending"] if !post => {
-            // カテゴリが決まっていない希望の名前。held は、判定が出ずに保留したもの
             let requests: Vec<Value> = rows(
                 db,
                 "SELECT category_request AS name, SUM(status = 'queued') AS queued, SUM(status = 'held') AS held FROM submissions WHERE category_request IS NOT NULL AND tags = '[]' AND status IN ('queued', 'held') GROUP BY category_request ORDER BY MIN(id) LIMIT 200",
                 &[],
             )
             .await?;
-            // 指摘は、運営者が見るもの（検査待ちと保留。保留が先）と、AI が 7 日以内に処理したもの
             let reports = reports_of(
                 db,
                 "r.status IN ('open', 'held')",
@@ -988,7 +1009,6 @@ pub async fn admin(
                 &json!({"requests": requests, "reports": reports, "actions": actions}),
             )
         }
-        // 区切りの月曜を待たずに、待ちの投稿と指摘を今すぐ検査する
         ["review"] if post => {
             crate::jobs::review(env, false).await?;
             let counts: Vec<Value> = rows(

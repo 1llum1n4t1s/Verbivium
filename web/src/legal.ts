@@ -1,9 +1,6 @@
-// 利用規約とプライバシーポリシー。
-
 import { h } from "./dom";
 
 const ENACTED = "2026 年 12 月 17 日";
-/** 内容を変えたら、`write.rs` の `TERMS_VERSION` も直す。 */
 const REVISED = "2026 年 12 月 20 日（第 5 版）";
 const CONTACT = "contact@kagayoi.com";
 

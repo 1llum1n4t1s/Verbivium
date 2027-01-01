@@ -51,4 +51,4 @@ IME の辞書を共有する Web サービス。Cloudflare Workers（Rust）+ D1
 
 ## 文書
 
-設計を変えたら、DESIGN.md の要約と `docs/design/` の該当ファイルを直す。章の番号はコードのコメントからも参照しているので変えない。
+設計を変えたら、DESIGN.md の要約と `docs/design/` の該当ファイルを直す。章の番号は文書どうしで参照しているので変えない。

@@ -1,10 +1,7 @@
-// API の使い方。キーは要らないので、環境ごとの呼び方と、AI アシスタント（MCP）からの使い方を並べる。
-
 import { copyToClipboard, h, link } from "./dom";
 
 const BASE = "https://verbivium.com/api/v1";
 
-/** コピーできるコードの欄。コードは文字として入れる。 */
 function code(text: string, label: string): HTMLElement {
   const status = h("p", { class: "help", role: "status" });
   const host = h("div");
@@ -21,11 +18,11 @@ function code(text: string, label: string): HTMLElement {
   );
   button.setAttribute("aria-label", `${label}をコピーする`);
   const pre = h("pre", { class: "code", tabIndex: 0 }, h("code", {}, text));
+  pre.setAttribute("role", "group");
   pre.setAttribute("aria-label", label);
   return h("div", { class: "code-block" }, pre, h("div", { class: "row" }, button, status), host);
 }
 
-/** 環境ごとの説明。最初のものだけ開く。 */
 function env(title: string, open: boolean, ...body: (Node | string)[]): HTMLElement {
   const details = h("details", { class: "env", open }, h("summary", {}, title), ...body);
   return details;
@@ -149,7 +146,7 @@ export function developers(view: HTMLElement) {
       h("li", {}, "基点は ", c(BASE), " です。応答は UTF-8 の JSON で、項目名は snake_case、日時は UTC です。"),
       h("li", {}, "読み取りは認証なしです。キーやトークンは付けません。どのサイトのブラウザーからでも呼べます（CORS は全許可）。"),
       h("li", {}, "回数の制限は、同じ接続元から 1 分に 300 回までです。超えると 429 と ", c("Retry-After"), " を返すので、その秒数を待ってください。"),
-      h("li", {}, "応答は 5 分キャッシュされます。同じ内容を何度も取り直さず、", c("ETag"), " を使ってください。"),
+      h("li", {}, "応答は 5 分キャッシュされます（語の一覧は 1 分）。同じ内容を何度も取り直さず、", c("ETag"), " を使ってください。"),
       h("li", {}, "作ったアプリやツールの名前・版・連絡先の URL を、", c("User-Agent"), " に入れてください（必須ではありません）。"),
       h("li", {}, "一覧は ", c('{"items": [...], "next_cursor": "..."}'), " の形です。", c("next_cursor"), " を ", c("cursor"), " に渡すと続きを読めます。", c("null"), " なら最後です。"),
       h("li", {}, "slug は URL エンコードして使います。たとえば「医学」は ", c("%E5%8C%BB%E5%AD%A6"), " です。"),

@@ -1,10 +1,3 @@
-// 手元の wrangler dev に対して、一通りの流れを確かめる。
-//
-// 空の状態置き場（`--persist-to`）に `d1 migrations apply --local` と東京都の取込を行い、
-// `node_modules/.bin/wrangler dev --port 8799 --ip 127.0.0.1 --local-upstream 127.0.0.1:8799 --persist-to <置き場>`
-// に `--var GOOGLE_CLIENT_ID:test-client --var GOOGLE_CLIENT_SECRET:test-secret --var AUTH_TEST_BASE:http://127.0.0.1:8796`
-// を足して起動し、同じ置き場を環境変数 `E2E_STATE` に入れて `bun tests/e2e.ts`。偽の Google はこの中で立てる。
-// `.dev.vars` は `AI_CHECK=accept`（希望の名前は、そのまま新しいカテゴリになる）。AI の判定は `e2e-ai.ts`。
 import { $ } from "bun";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +8,6 @@ const base = "http://127.0.0.1:8799";
 const root = join(import.meta.dir, "..");
 const state = process.env.E2E_STATE;
 if (!state) throw new Error("E2E_STATE に wrangler dev の --persist-to と同じ置き場を入れる");
-/** 手元の D1 を直接読み書きする。 */
 const d1 = async (sql: string): Promise<any[]> =>
   JSON.parse(
     await $`${join(root, "node_modules/.bin/wrangler.exe")} d1 execute verbivium --local --persist-to ${state} --json --command ${sql}`.cwd(root).quiet().text(),
@@ -37,7 +29,6 @@ const call = async (path: string, init?: RequestInit) => {
   } catch {}
   return { status: response.status, headers: response.headers, body };
 };
-// 書き込みの回数制限に当たらないよう、送るたびに投稿元を変える
 let client = 0;
 const json = (body: unknown, headers: Record<string, string> = {}): RequestInit => ({
   method: "POST",
@@ -46,12 +37,10 @@ const json = (body: unknown, headers: Record<string, string> = {}): RequestInit 
 });
 const as = (cookie: string): RequestInit => ({ headers: { Cookie: cookie } });
 const cron = (expression: string) => call(`/cdn-cgi/handler/scheduled?cron=${encodeURIComponent(expression)}`);
-// サーバーの JSON は項目の順が決まっていないので、順を問わずに比べる
 const equal = (a: unknown, b: unknown) => Bun.deepEquals(a, b, true);
 const tagUrl = (slug: string) => `/api/v1/tags/${encodeURIComponent(slug)}`;
 const surfaces = async (slug: string): Promise<string[]> => (await call(`${tagUrl(slug)}/words?limit=200`)).body.items?.map((w: any) => w.surface).sort();
 const NOW = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
-/** README の「カテゴリを手で足す」と同じ SQL。 */
 const addCategory = (slug: string, status = "public") =>
   d1(`INSERT INTO tags (slug, name, status, created_at, updated_at) VALUES ('${slug}', '${slug}', '${status}', ${NOW}, ${NOW})`);
 
@@ -107,11 +96,15 @@ for (const file of release.body.files ?? []) {
   await Bun.write(`${out}/${file.format}.zip`, bytes);
   mkdirSync(`${out}/${file.format}`, { recursive: true });
   await $`tar -xf ${file.format}.zip -C ${file.format}`.cwd(out).quiet();
+  const dictionary = ["microsoft-ime", "google", "atok"].includes(file.format) ? `${file.format}.txt` : "words.json";
+  const extracted = await Promise.all(["SOURCES.txt", dictionary].map((name) => Bun.file(`${out}/${file.format}/${name}`).exists()));
+  check(`ZIP の中身 ${file.format}`, extracted.every(Boolean), [dictionary, extracted]);
 }
 const words = await call(`/api/v1/tags/${PLACE}/words?limit=2`);
 check("語の一覧と続き", words.body.items?.length === 2 && !!words.body.next_cursor, words.body);
 const next = await call(`/api/v1/tags/${PLACE}/words?limit=2&cursor=${words.body.next_cursor}`);
-check("続きは別の語", next.body.items?.[0]?.id !== words.body.items?.[1]?.id, next.body);
+const firstPage = words.body.items?.map((w: any) => w.id);
+check("続きは別の語", next.status === 200 && next.body.items?.length === 2 && next.body.items.every((w: any) => !firstPage?.includes(w.id)), next.body);
 check("空の cursor は最初のページ", (await call(`/api/v1/tags/${PLACE}/words?group=open&cursor=`)).body.items?.length === 50);
 check("語の詳細", (await call(`/api/v1/words/${words.body.items?.[0]?.id}`)).body.tags?.[0] === "地名");
 check("limit の範囲外は 422", (await call("/api/v1/tags?limit=0")).status === 422);
@@ -174,7 +167,6 @@ for (const key of ["", "account"]) {
 }
 check("検査待ち", (await call(`/api/v1/submissions/${batch}`)).body.items?.[0]?.status === "queued");
 
-// カテゴリの指定の確かめ。一覧と別の利用者で送る
 const sorter = await google.login(base, "user-category");
 const send = (list: object[], cookie = sorter.cookie) =>
   call("/api/site/submissions", json({ ...submission, words: list.map((word, i) => ({ reading: "かてごり", surface: `分類${i}`, pos: "noun", ...word })) }, { Cookie: cookie }));
@@ -215,7 +207,6 @@ check("管理は鍵が要る", (await call("/api/site/admin/pending")).status ==
 check("カテゴリ決定待ちの一覧", equal((await pendingList()).body.requests, [{ name: "ためし", queued: 1, held: 0 }]), (await pendingList()).body);
 check("検査の前はカテゴリが無い", (await call(tagUrl("ためし"))).status === 404);
 
-// カテゴリを作る途中で失敗したら、何も残さない
 await d1("CREATE TRIGGER fail_assign BEFORE UPDATE OF tags ON submissions BEGIN SELECT RAISE(ABORT, 'test'); END");
 const failed = await review();
 await d1("DROP TRIGGER fail_assign");
@@ -259,7 +250,6 @@ const emptied = await call(tagUrl("ためし"));
 check("取り下げ後の版は空", emptied.body.latest_version === 2 && !emptied.body.groups?.open, emptied.body);
 
 const wordId = words.body.items?.[0]?.id;
-// 語への指摘。AI を使わない（AI_CHECK=accept）ので、検査待ち（open）のまま残る
 const DUMMY_TOKEN = "XXXX.DUMMY.TOKEN.XXXX";
 const report = (word: string | number, body: object, ip = "203.0.113.1") => call("/api/site/reports", json({ word_id: String(word), turnstile_token: DUMMY_TOKEN, ...body }, { "CF-Connecting-IP": ip }));
 const reported = await report(wordId, { kind: "reading" });
@@ -292,7 +282,6 @@ await cron("*/5 * * * *");
 const kept = await call(tagUrl("スポーツ"));
 check("他の投稿が残る語は消えない", kept.body.groups?.open?.word_count === 1, kept.body);
 
-// 1 文の束縛値に収まる数を超えても 1 件の受付になり、上限を超えると断る
 const many = (count: number) => ({
   ...submission,
   words: Array.from({ length: count }, (_, i) => ({ reading: "たいりょう", surface: `大量${i}`, pos: "noun", category: "音楽" })),
@@ -304,7 +293,6 @@ check("1,000 語超の受付は 1 件", bulkItems?.length === 1500 && bulkItems[
 const excess = await call("/api/site/submissions", json(many(50_001), { Cookie: user.cookie }));
 check("50,000 語超は拒否", excess.status === 422 && excess.body.detail?.includes("50000"), [excess.status, excess.body]);
 check("拒否した語は残らない", (await d1("SELECT COUNT(*) AS n FROM submissions WHERE surface = '大量50000'"))[0].n === 0);
-// 1 日の上限は書き込みの文で確かめる。残りが 1 語のところへ 2 語は、1 語も入らない
 const uploader = (await d1(`SELECT user_id AS id FROM submissions WHERE batch_id = '${bulk.body.batch_id}' LIMIT 1`))[0].id;
 const today = (await d1(`SELECT COUNT(*) AS n FROM submissions WHERE user_id = '${uploader}' AND created_at > strftime('%Y-%m-%dT%H:%M:%SZ','now','-1 day')`))[0].n;
 await d1(`INSERT INTO submissions (batch_id, idx, withdraw_token_hash, reading, surface, pos, tags, terms_version, status, via, created_at, user_id) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${99_999 - today}) SELECT 'filler', i, 'account', 'う', 'め', 'noun', '[]', 'x', 'withdrawn', '', strftime('%Y-%m-%dT%H:%M:%SZ','now'), '${uploader}' FROM n`);
@@ -315,7 +303,6 @@ await d1("DELETE FROM submissions WHERE batch_id = 'filler'");
 const emptiedBulk = await call(`/api/site/me/submissions/${bulk.body.batch_id}/withdraw`, json({}, { Cookie: user.cookie }));
 check("1,000 語超の取り下げ", emptiedBulk.body.items?.every((item: { status: string }) => item.status === "withdrawn"), emptiedBulk.status);
 
-// ログアウトと、アカウントの削除
 const another = await google.login(base, "user-a", { session: other.cookie });
 check("再ログインで前のセッションは消える", (await call("/api/site/me", as(other.cookie))).body.logged_in === false);
 check("再ログインしても識別子は同じ", (await call("/api/site/me", as(another.cookie))).body.user_key === me.body.user_key);
@@ -338,7 +325,6 @@ const fresh = await call("/api/site/me/submissions", as(reborn.cookie));
 check("再ログインは空の新しいアカウント", fresh.status === 200 && fresh.body.items?.length === 0, fresh.body);
 check("作り直したアカウントは識別子が変わる", (await call("/api/site/me", as(reborn.cookie))).body.user_key !== me.body.user_key);
 
-// 100 件を超える受付も、続きを読んで取り下げられる
 const owner = (await d1("SELECT id FROM users WHERE google_sub = 'user-a'"))[0].id;
 await d1(
   `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 101) INSERT INTO submissions (batch_id, idx, source_hash, withdraw_token_hash, reading, surface, pos, tags, terms_version, status, created_at, user_id) SELECT printf('%032x', i), 0, 'x', 'account', 'よみ', '語' || i, 'noun', '[]', 't', 'queued', '2026-12-17T00:00:00Z', '${owner}' FROM n`,
@@ -353,7 +339,6 @@ await call(`/api/site/me/submissions/${oldest}/withdraw`, json({}, { Cookie: reb
 check("古い受付を取り下げた後も続きに出る", (await rest()).body.items?.[0]?.withdrawn === 1);
 check("壊れた続きの指定は 422", (await call("/api/site/me/submissions?before=%21", as(reborn.cookie))).status === 422);
 
-// 本文を受け取っている間にアカウントが消えた投稿は、入れない
 const racer = await google.login(base, "user-race");
 const bytes = new TextEncoder().encode(JSON.stringify({ ...submission, words: [{ reading: "ショウメツ", surface: "削除中の語", pos: "noun", category: "アニメ" }] }));
 let resume = () => {};
@@ -367,14 +352,13 @@ const slow = new ReadableStream({
   },
 });
 const pending = call("/api/site/submissions", { ...json({}, { Cookie: racer.cookie }), body: slow });
-await Bun.sleep(3000); // この間にログインの確認が済む
+await Bun.sleep(3000);
 check("送信中のアカウント削除", (await call("/api/site/me/delete", json({}, { Cookie: racer.cookie }))).status === 204);
 resume();
 const late = await pending;
 check("消えた利用者の投稿は 401", late.status === 401 && late.body.code === "login_required", late.body);
 check("消えた利用者の投稿は残らない", (await d1("SELECT COUNT(*) AS n FROM submissions WHERE surface = '削除中の語'"))[0].n === 0);
 
-// callback は画面の遷移で開くので、途中の失敗も JSON にしない
 await d1("ALTER TABLE sessions RENAME TO sessions_off");
 const noDb = await google.login(base, "user-c", { returnTo: "/submit" });
 await d1("ALTER TABLE sessions_off RENAME TO sessions");
@@ -386,7 +370,6 @@ for (let i = 0; i < 30; i++) {
 }
 check("回数の制限もログイン失敗の画面へ", bursts.every((line) => line.startsWith("303 /submit?login=")) && bursts.includes("303 /submit?login=failed"), bursts);
 
-// 失敗するログインは、セッションを作らない
 const sessions = async () => (await d1("SELECT COUNT(*) AS n FROM sessions"))[0].n;
 const before = await sessions();
 const refused: [string, Parameters<typeof google.login>[2], string][] = [
@@ -408,7 +391,6 @@ check("取りやめ", cancelled.status === 303 && cancelled.headers.get("Locatio
 const outside = await google.login(base, "user-c", { returnTo: "https://example.com" });
 check("外への戻り先は /me", outside.location === "/me", outside.location);
 
-// ログインが要るようになる前の、匿名の登録
 const key = "anonymous-withdraw-key";
 const keyHash = new Bun.CryptoHasher("sha256").update(key).digest("hex");
 const old = "0123456789abcdef0123456789abcdef";
@@ -419,14 +401,12 @@ check("匿名の登録は違う鍵なら 401", (await call(`/api/v1/submissions/
 const legacy = await call(`/api/v1/submissions/${old}/withdraw`, json({}, { Authorization: `Bearer ${key}` }));
 check("匿名の登録は鍵で取り下げられる", legacy.body.items?.[0]?.status === "withdrawn", legacy.body);
 
-// カテゴリの検索と並び、語の検索と番号移動、受付の見分け、親子のカテゴリ
 const tagger = await google.login(base, "user-tags");
 const register = async (list: [string, string, string][]) => {
   const result = await call("/api/site/submissions", json({ ...submission, words: list.map(([reading, surface, slug]) => ({ reading, surface, pos: "noun", category: slug })) }, { Cookie: tagger.cookie }));
   await review();
   return result.body.batch_id as string;
 };
-/** 版の生成は 1 回に 3 タグまでなので、変更のあるタグが無くなるまで呼ぶ。 */
 const releaseAll = async () => {
   for (let i = 0; i < 6; i++) await cron("*/5 * * * *");
 };
@@ -461,7 +441,8 @@ for (const [query, expected] of [
   const hit = await found(`q=${encodeURIComponent(query)}`);
   check(`タグ検索 ${query}`, equal(hit, expected), hit);
 }
-check("# だけは絞らない", equal(await found("q=%23"), await found("")));
+const unfiltered = await found("q=%23");
+check("# だけは絞らない", unfiltered?.length > 0 && equal(unfiltered, await found("")), unfiltered);
 
 const ranked: any[] = (await call("/api/v1/tags?sort=words&limit=200")).body.items;
 check(
@@ -516,7 +497,6 @@ check("先頭の語は 3 つまで", equal((await batchOf(batchC))?.words, ["ゲ
 await withdrawAll(batchC, [0]);
 check("取り下げた語は先頭の語に出ない", equal((await batchOf(batchC))?.words, ["ドット絵", "コントローラー", "カセット"]), await batchOf(batchC));
 
-// 親にも直接投稿した語は、子の投稿を取り下げても親に残る
 const batchE = await register([["みこって", "ミコッテ", "ゲーム"]]);
 await withdrawAll(batchA);
 await withdrawAll(batchA);
@@ -532,7 +512,6 @@ await withdrawAll(batchE);
 const miqoAfter = (await call(`/api/v1/words/${miqo}`)).body;
 check("取り下げた語は元の行も残らない", equal(await liveRows("ミコッテ"), []) && miqoAfter.removed === "removed", miqoAfter);
 
-// カテゴリになる前の投稿は slug が複数ある。公開していない slug を持つ語は、受け入れない
 const taggerId = (await d1("SELECT id FROM users WHERE google_sub = 'user-tags'"))[0].id;
 const legacyBatch = "f".repeat(32);
 await d1(
@@ -547,14 +526,12 @@ check("旧形式の投稿の取り下げ", equal(await liveRows("旧形式の語
 await releaseAll();
 check("版の語数は現在の語と同じ", (await call(tagUrl("ゲーム"))).body.groups?.open?.word_count === (await surfaces("ゲーム")).length);
 
-// README の SQL で足したカテゴリ
 await d1(`INSERT INTO tags (slug, name, status, parent_id, created_at, updated_at) SELECT 'ドラクエ', 'ドラクエ', 'public', id, ${NOW}, ${NOW} FROM tags WHERE slug = 'ゲーム' AND parent_id IS NULL AND alias_of IS NULL AND status = 'public'`);
 await d1(`INSERT INTO tags (slug, name, status, alias_of, created_at, updated_at) SELECT 'dq', 'DQ', 'public', id, ${NOW}, ${NOW} FROM tags WHERE slug = 'ドラクエ' AND alias_of IS NULL`);
 const handmade = category("ドラクエ", (await call("/api/site/config")).body.categories);
 check("手で足した子と別名", handmade?.parent === "ゲーム" && equal(handmade.aliases, ["dq"]), handmade);
 check("親の children に出る", equal((await call(tagUrl("ゲーム"))).body.children?.map((c: any) => c.slug), ["ff14", "ドラクエ"]));
 
-// 別名の統合
 for (const slug of ["old-game", "new-game", "newest-game", "side-game"]) await addCategory(slug);
 await addCategory("未公開", "pending");
 const aliasTo = (slug: string, to: string, headers: Record<string, string> = admin) => call(`/api/site/admin/tags/${encodeURIComponent(slug)}/alias`, json({ to }, headers));
@@ -644,7 +621,6 @@ check("最後の投稿を取り下げると消える", !(await surfaces("newest-
 await releaseAll();
 check("統合先の版の語数は現在の語と同じ", (await call(tagUrl("newest-game"))).body.groups?.open?.word_count === (await surfaces("newest-game")).length);
 
-// 消えた行がある 2 つのカテゴリの統合と、両方に投稿した語
 for (const slug of ["moto", "saki"]) await addCategory(slug);
 const motoBatch = await register([["えー", "語A", "moto"], ["びー", "語B", "moto"]]);
 const sakiBatch = await register([["びー", "語B", "saki"]]);
@@ -665,7 +641,6 @@ check("戻った行も取り下げで消える", equal(await surfaces("saki"), [
 const live = (await d1("SELECT COUNT(*) AS n FROM word_tags wt JOIN words w ON w.id = wt.word_id WHERE w.surface IN ('語A', '語B', '語C', '語D') AND wt.removed_at IS NULL"))[0].n;
 check("元タグにも生きた行が残らない", live === 0, live);
 
-// 指摘の受け口。語 D は統合先（newest-game）に入っていて、別名（old-game・new-game）がある
 const stored = (extra = "") => d1(`SELECT id, kind, tag_id, reason, status FROM reports WHERE word_id = ${wordD}${extra} ORDER BY id`);
 const newest = (await d1("SELECT id FROM tags WHERE slug = 'newest-game'"))[0].id;
 let invalidIp = 100;
@@ -707,7 +682,6 @@ check("古い形の本文は、AI に渡さず保留で保存する", oldForm.st
 const reportList = (await call("/api/site/admin/pending", { headers: admin })).body.reports;
 check("保留が先に並ぶ", reportList.findIndex((r: any) => r.status === "held") === 0 && reportList.find((r: any) => r.id === legacyRow.id)?.kind === null, reportList.map((r: any) => [r.id, r.status]));
 
-// 1 つの投稿元からの指摘は、24 時間で 20 件まで（同じ投稿元の別の行を 19 件足して、20 件目にする）
 const limitIp = "203.0.113.30";
 check("上限の手前は受け付ける", (await report(wordD, { kind: "reading" }, limitIp)).status === 201);
 const hash = (await d1(`SELECT source_hash FROM reports WHERE word_id = ${wordD} AND kind = 'reading' ORDER BY id DESC LIMIT 1`))[0].source_hash;
@@ -723,7 +697,6 @@ check("30 日を過ぎた指摘は、同じ組でも受け付ける", (await rep
 await d1(`UPDATE reports SET created_at = strftime('%Y-%m-%dT%H:%M:%SZ','now','-40 days') WHERE source_hash = '${hash}'`);
 check("検査待ちの指摘は、30 日を過ぎても重複にする", (await report(wordD, { kind: "surface" }, limitIp)).status === 201 && (await d1(`SELECT COUNT(*) AS n FROM reports WHERE source_hash = '${hash}' AND kind = 'surface'`))[0].n === 2);
 
-// 管理者の判定の受け口。AI の判定を通す確認は e2e-ai.ts
 const decide = (id: number | string, action: unknown) => call(`/api/site/admin/reports/${id}/decide`, json({ action }, admin));
 const reportTarget = byAlias[0].id as number;
 check("判定は鍵が要る", (await call(`/api/site/admin/reports/${reportTarget}/decide`, json({ action: "keep" }))).status === 401);
@@ -737,7 +710,7 @@ const keptReport = await decide(reportTarget, "keep");
 const keptRow = (await d1(`SELECT status, check_result FROM reports WHERE id = ${reportTarget}`))[0];
 check("keep は退ける", keptReport.status === 200 && keptRow.status === "dismissed" && equal(JSON.parse(keptRow.check_result), { by: "admin", v: "keep" }), [keptReport.body, keptRow]);
 const sameCategory = (await stored(` AND kind = 'category' AND id <> ${reportTarget}`)).map((r) => r.status);
-check("同じ系統の指摘も同じ判定にする", sameCategory.every((s) => s === "dismissed"), sameCategory);
+check("同じ系統の指摘も同じ判定にする", sameCategory.length === 1 && sameCategory.every((s) => s === "dismissed"), sameCategory);
 const hidden = await decide(plain, "hide");
 check("hide は語を非公開にし、系統の指摘を accepted にする", hidden.status === 200 && !(await surfaces("newest-game")).includes("別名の語D") && (await call(`/api/v1/words/${wordD}`)).body.removed === "hidden", await call(`/api/v1/words/${wordD}`));
 const hiddenRow = (await d1(`SELECT status, check_result FROM reports WHERE id = ${plain}`))[0];
@@ -745,8 +718,107 @@ check("管理者の判定の記録", hiddenRow.status === "accepted" && equal(JS
 const hiddenAgain = await decide(plain, "hide");
 check("何度呼んでも同じ結果", hiddenAgain.status === 200 && (await call(`/api/v1/words/${wordD}`)).body.removed === "hidden" && (await d1(`SELECT status FROM reports WHERE id = ${plain}`))[0].status === "accepted");
 check("keep で非公開を戻す", (await decide(plain, "keep")).status === 200 && (await surfaces("newest-game")).includes("別名の語D") && (await d1(`SELECT status FROM reports WHERE id = ${plain}`))[0].status === "dismissed");
+
+for (const slug of ["family", "merge-open", "merge-open-to", "merge-out", "merge-out-to"]) await addCategory(slug);
+for (const slug of ["sib-a", "sib-b"]) {
+  await d1(`INSERT INTO tags (slug, name, status, parent_id, created_at, updated_at) SELECT '${slug}', '${slug}', 'public', id, ${NOW}, ${NOW} FROM tags WHERE slug = 'family'`);
+}
+const idOf = async (surface: string): Promise<number> => (await d1(`SELECT id FROM words WHERE surface = '${surface}'`))[0].id;
+let reporter = 150;
+const pointOut = async (surface: string, body: { kind: string; tag?: string }) => {
+  const word = await idOf(surface);
+  await report(word, body, `203.0.113.${++reporter}`);
+  return (await d1(`SELECT id FROM reports WHERE word_id = ${word} ORDER BY id DESC LIMIT 1`))[0].id as number;
+};
+const sourced = async (surface: string) => (await d1(`SELECT COUNT(*) AS n FROM word_sources ws JOIN words w ON w.id = ws.word_id WHERE w.surface = '${surface}' AND ws.removed_at IS NULL`))[0].n as number;
+
+const goneA = await register([["はんてい", "判定の語1", "sib-a"]]);
+await register([["はんてい", "判定の語1", "sib-b"]]);
+const goneReport = await pointOut("判定の語1", { kind: "category", tag: "sib-a" });
+await decide(goneReport, "out");
+await withdrawAll(goneA);
+await decide(goneReport, "keep");
+check("keep は、投稿が取り下げられたカテゴリを戻さない", equal(await liveRows("判定の語1"), ["family", "sib-b"]), await liveRows("判定の語1"));
+await register([["はんてい", "判定の語1", "sib-a"]]);
+check("戻さなかったカテゴリへの再投稿は受け入れる", (await surfaces("sib-a")).includes("判定の語1"), await liveRows("判定の語1"));
+
+const twiceOut = await register([["はんてい", "判定の語2", "sib-a"]]);
+const twiceReport = await pointOut("判定の語2", { kind: "category", tag: "sib-a" });
+await decide(twiceReport, "out");
+await withdrawAll(twiceOut);
+await decide(twiceReport, "out");
+await register([["はんてい", "判定の語2", "sib-a"]]);
+check("もう一度 out にしたカテゴリには、再投稿で戻らない", equal(await liveRows("判定の語2"), []), await liveRows("判定の語2"));
+
+const keptOut = await register([["はんてい", "判定の語7", "sib-a"]]);
+const keptOutReport = await pointOut("判定の語7", { kind: "category", tag: "sib-a" });
+await decide(keptOutReport, "out");
+await withdrawAll(keptOut);
+await decide(keptOutReport, "keep");
+await decide(keptOutReport, "out");
+await register([["はんてい", "判定の語7", "sib-a"]]);
+check("keep を挟んで out に戻したカテゴリにも、再投稿で戻らない", equal(await liveRows("判定の語7"), []), await liveRows("判定の語7"));
+
+const goneFirst = await register([["はんてい", "判定の語8", "sib-a"]]);
+const goneFirstReport = await pointOut("判定の語8", { kind: "category", tag: "sib-a" });
+await withdrawAll(goneFirst);
+await decide(goneFirstReport, "out");
+await register([["はんてい", "判定の語8", "sib-a"]]);
+await register([["はんてい", "判定の語8", "sib-b"]]);
+check("取り下げた後の out も、同じカテゴリと兄弟への再投稿を断る", equal(await liveRows("判定の語8"), []), await liveRows("判定の語8"));
+await decide(goneFirstReport, "keep");
+await register([["はんてい", "判定の語8", "sib-a"]]);
+check("取り下げた後の out を keep で戻せば、再投稿を受け入れる", (await surfaces("sib-a")).includes("判定の語8"), await liveRows("判定の語8"));
+
+await d1(`INSERT INTO words (reading, surface, pos) VALUES ('はんてい', '判定の語9', 'noun')`);
+const importedWord = await idOf("判定の語9");
+await d1(`INSERT INTO word_sources (word_id, source_id, added_at) VALUES (${importedWord}, 2, ${NOW})`);
+await d1(`INSERT INTO word_tags (word_id, tag_id, source_id, added_at) SELECT ${importedWord}, id, 2, ${NOW} FROM tags WHERE slug = 'sib-a'`);
+const importedReport = await pointOut("判定の語9", { kind: "category", tag: "sib-a" });
+const importedState = async () => (await d1(`SELECT removed_at IS NULL AS live, removed_reason AS reason FROM word_tags WHERE word_id = ${importedWord}`))[0];
+for (const table of ["word_tags", "word_sources"]) await d1(`UPDATE ${table} SET removed_at = ${NOW}, removed_reason = 'source_removed' WHERE word_id = ${importedWord}`);
+await decide(importedReport, "out");
+check("取込元から消えた語も、out で外した印が付く", equal(await importedState(), { live: 0, reason: "report" }), await importedState());
+await decide(importedReport, "keep");
+check("keep は、取込元に無い語を戻さず、後の取込で戻せる形にする", equal(await importedState(), { live: 0, reason: "source_removed" }), await importedState());
+await decide(importedReport, "out");
+await d1(`UPDATE word_sources SET removed_at = NULL, removed_reason = NULL WHERE word_id = ${importedWord}`);
+await decide(importedReport, "keep");
+check("取込元にある語は keep で戻る", equal(await importedState(), { live: 1, reason: null }), await importedState());
+
+const leaving = await register([["はんてい", "判定の語3", "sib-a"]]);
+const staying = await register([["はんてい", "判定の語3", "sib-a"]]);
+const stayReport = await pointOut("判定の語3", { kind: "category", tag: "sib-a" });
+await decide(stayReport, "out");
+await withdrawAll(leaving);
+await decide(stayReport, "keep");
+check("残る人の語は keep で一覧に戻る", (await surfaces("sib-a")).includes("判定の語3") && (await sourced("判定の語3")) === 1, await liveRows("判定の語3"));
+await withdrawAll(staying);
+check("残りも取り下げると出典まで消える", equal(await liveRows("判定の語3"), []) && (await sourced("判定の語3")) === 0, await liveRows("判定の語3"));
+
+await register([["はんてい", "判定の語4", "merge-open"]]);
+const openReport = await pointOut("判定の語4", { kind: "category", tag: "merge-open" });
+await aliasTo("merge-open", "merge-open-to");
+await decide(openReport, "out");
+check("受付中の指摘の判定は、統合先に効く", !(await surfaces("merge-open-to")).includes("判定の語4"), await liveRows("判定の語4"));
+
+await register([["はんてい", "判定の語5", "merge-out"]]);
+const outReport = await pointOut("判定の語5", { kind: "category", tag: "merge-out" });
+await decide(outReport, "out");
+await aliasTo("merge-out", "merge-out-to");
+await decide(outReport, "keep");
+check("統合前に外した語は、keep で統合先に出る", (await surfaces("merge-out-to")).includes("判定の語5"), await liveRows("判定の語5"));
+
+await register([["はんてい", "判定の語6", "sib-a"]]);
+const wordHide = await pointOut("判定の語6", { kind: "offensive" });
+const categoryHide = await pointOut("判定の語6", { kind: "category", tag: "sib-a" });
+await decide(wordHide, "hide");
+await decide(categoryHide, "hide");
+await decide(wordHide, "keep");
+check("別の系統の hide が残る間は非公開のまま", !(await surfaces("sib-a")).includes("判定の語6"), await surfaces("sib-a"));
+await decide(categoryHide, "keep");
+check("どの系統の hide も無くなれば公開に戻る", (await surfaces("sib-a")).includes("判定の語6"), await surfaces("sib-a"));
 google.stop();
-// 偽の Google を止めたので、トークンの窓口に届かない
 const unreachable = await google.login(base, "user-c");
 check("窓口に届かないときもログイン失敗の画面へ", unreachable.status === 303 && unreachable.location === "/me?login=failed" && !unreachable.cookie, [unreachable.status, unreachable.location]);
 rmSync(out, { recursive: true, force: true });

@@ -1,5 +1,3 @@
-//! ログインした利用者の、登録した単語とアカウント。
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -33,10 +31,8 @@ pub async fn get(req: &Request, db: &D1Database, path: &[&str]) -> Result<Respon
     }
 }
 
-/// 一覧で 1 回に返す受付の数。
 const PAGE: usize = 100;
 
-/// 受付を見分けるためのタグの数の上限と、タグを探す語の数（受付の先頭から）。
 const TAGS_PER_BATCH: usize = 20;
 const TAG_WORDS: usize = 1000;
 
@@ -47,12 +43,9 @@ fn json_list<'de, D: serde::Deserializer<'de>>(
     serde_json::from_str(&list).map_err(serde::de::Error::custom)
 }
 
-/// 受付ごとの件数を新しい順に返す。`before` に前の応答の `next` を入れると続きになる。
-/// 保留は、公開の状態の API に合わせて検査待ちに数える。
 async fn list(req: &Request, db: &D1Database, user: &User) -> Result<Response> {
     #[derive(Deserialize, Serialize)]
     struct Batch {
-        /// 受付の最初の行の id。続きの起点で、そのままは返さない。
         #[serde(skip_serializing)]
         first_id: i64,
         batch_id: String,
@@ -62,7 +55,6 @@ async fn list(req: &Request, db: &D1Database, user: &User) -> Result<Response> {
         accepted: i64,
         rejected: i64,
         withdrawn: i64,
-        /// 先頭の 3 語の表記。内容を消した語は含めない。
         #[serde(deserialize_with = "json_list")]
         words: Vec<String>,
         #[serde(default, skip_deserializing)]
@@ -78,7 +70,6 @@ async fn list(req: &Request, db: &D1Database, user: &User) -> Result<Response> {
                 .map_err(|_| ApiError::invalid("before が正しくありません"))
         })
         .transpose()?;
-    // 次があるかを知るために、1 件多く読む。語は受付ごとに索引の順で 3 つ見つけたら止まる
     let mut items: Vec<Batch> = rows(
         db,
         "SELECT *, (SELECT json_group_array(surface) FROM (SELECT w.surface FROM submissions w WHERE w.batch_id = b.batch_id AND w.surface <> '' ORDER BY w.idx LIMIT 3)) AS words FROM (\
@@ -94,7 +85,6 @@ async fn list(req: &Request, db: &D1Database, user: &User) -> Result<Response> {
     .await?;
     let more = items.len() > PAGE;
     items.truncate(PAGE);
-    // タグは、ページの受付をまとめて 1 回で読む（受付の数だけ問い合わせない）
     #[derive(Deserialize)]
     struct Tag {
         batch_id: String,
@@ -127,7 +117,6 @@ async fn list(req: &Request, db: &D1Database, user: &User) -> Result<Response> {
     private_json(200, &json!({"items": items, "next": next}))
 }
 
-/// 他人の受付は、無いものとして扱う。
 async fn owned(db: &D1Database, user: &User, batch: &str) -> Result<()> {
     row::<Value>(
         db,
@@ -139,7 +128,6 @@ async fn owned(db: &D1Database, user: &User, batch: &str) -> Result<()> {
     .ok_or_else(ApiError::not_found)
 }
 
-/// 公開の状態の API の項目に、本人だけが読める内容を足す。
 async fn detail(db: &D1Database, batch: &str) -> Result<Value> {
     #[derive(Deserialize)]
     struct Content {
@@ -176,7 +164,6 @@ pub async fn withdraw(req: &mut Request, db: &D1Database, batch: &str) -> Result
     private_json(200, &detail(db, batch).await?)
 }
 
-/// アカウントを消す。登録した語は、持ち主の無い登録として残る。
 pub async fn delete(req: &Request, db: &D1Database) -> Result<Response> {
     let user = auth::require(req, db).await?;
     let id = [text(&user.id)];

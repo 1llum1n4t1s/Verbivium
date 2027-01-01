@@ -6,7 +6,6 @@ publish.workspace = true
 
 [features]
 default = ["release"]
-# 版の ZIP を作る部分。zip が wasm-bindgen を持ち込むので、ブラウザー用の解析部では外す
 release = ["dep:zip"]
 
 [dependencies]

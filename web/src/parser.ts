@@ -1,5 +1,3 @@
-// Rust の解析部（WebAssembly）の呼び出し。ファイルはサーバーへ送らない。
-
 export interface ParsedFile {
   words: { reading: string; surface: string; pos: string }[];
   duplicates: number;
@@ -22,7 +20,6 @@ export async function parseFile(file: File): Promise<ParsedFile> {
   const wasm = instance.exports as unknown as Exports;
   const bytes = new Uint8Array(await file.arrayBuffer());
   const input = wasm.alloc(bytes.length);
-  // alloc でメモリが広がることがあるので、そのたびに view を作り直す
   new Uint8Array(wasm.memory.buffer, input, bytes.length).set(bytes);
   const output = wasm.parse(input, bytes.length);
   const length = new DataView(wasm.memory.buffer).getUint32(output, true);

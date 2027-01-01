@@ -1,8 +1,3 @@
-//! ブラウザー内で辞書ファイルを解析する WebAssembly。ファイルはサーバーへ送らない。
-//!
-//! `alloc` で確保した領域へファイルを書き、`parse` を呼ぶ。戻り値は
-//! 「長さ 4 バイト（LE）+ JSON」の領域の先頭で、読み終えたら `free` する。
-
 use std::alloc::{Layout, alloc as allocate, dealloc};
 
 use verbivium_core::formats;

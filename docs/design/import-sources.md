@@ -4,11 +4,13 @@
 
 Workers のメモリは 1 回あたり 128 MB、CPU 時間は有料プランで最大 5 分です（[Workers limits](https://developers.cloudflare.com/workers/platform/limits/)、2026-12-17 確認）。全件ダンプの処理には向かないため、取込は外で行います。今は `crates/import` の CLI で SQL を作り、`wrangler d1 execute` で流す手作業です（手順は [README](../../README.md)）。定期実行の場所は未決です。
 
-D1 の 1 DB の上限は有料 10 GB・無料 500 MB、1 回の問い合わせ結果は 50 MB までです（[D1 limits](https://developers.cloudflare.com/d1/platform/limits/)、同日確認）。配布ファイルはページ分割して読み出し、生成して R2 に置きます。
+D1 の 1 DB の上限は有料 10 GB・無料 500 MB、1 回の問い合わせ結果は 50 MB までです（[D1 limits](https://developers.cloudflare.com/d1/platform/limits/)、同日確認）。配布ファイルは Worker の定期実行で作ります。版を作り直すカテゴリの語を 1 回の問い合わせでまとめて読み、語数の上限ごとに ZIP を分けて R2 に置きます。
 
 ## 3. 取込元
 
 ［未確認］を除く条件は、2026-12-17 に公式ページの取得結果（抜粋）で確認しました。取込元を足す前に原文を読み直します。取り込んでいるのは、段階が「最初の版」の 2 つだけです。
+
+再取込では、今回の取込元にある語の出典（`word_sources`）を生きた状態にします。指摘でカテゴリから外した（`word_tags` の removed_reason が `report`）語は、カテゴリには戻しませんが、出典は取り下げず、この取込元の行も外した印（`report`）を付けて作ります。管理者がカテゴリに戻せば公開されます。語とカテゴリの行が生きていて出典だけが取り下げられていた場合は、再取込で出典を戻し、版を作り直します。
 
 ### 使う候補
 

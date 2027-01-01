@@ -1,14 +1,10 @@
-// 辞書の一覧と詳細（ダウンロードと含まれる語）。
-
 import { pathName } from "./category";
-import { ApiFailure, api, date, field, h, link, num, POS_LABELS, reasonText } from "./dom";
+import { ApiFailure, api, date, field, focusLost, h, link, num, POS_LABELS, reasonText } from "./dom";
 
-/** API の tag は、画面のカテゴリ。 */
 export interface Tag {
   slug: string;
   name: string;
   parent: { slug: string; name: string } | null;
-  /** 1 件の取得でだけ返る。 */
   children?: { slug: string; name: string }[];
   description: string;
   latest_version: number | null;
@@ -35,28 +31,31 @@ interface Release extends Terms {
   files: { format: string; part: number; url: string; word_count: number; excluded: { reason: string; count: number }[] }[];
 }
 
-/** 語数の桁で決める大きさ（0〜5）。読み込んだ件数に左右されない。 */
 const sizeOf = (words: number) => Math.min(5, Math.floor(Math.log10(Math.max(1, words))));
 
 export const tagPath = (slug: string) => `/tags/${encodeURIComponent(slug)}`;
 export const apiTag = (slug: string) => `/api/v1${tagPath(slug)}`;
 
-/** 「続きを表示」で続きを読む一覧。 */
 function pager<T>(
   url: (cursor: string) => string,
   render: (item: T) => Node,
   options: { cloud?: boolean; empty?: () => Node | string } = {},
 ): HTMLElement {
   const list = h("ul", { class: options.cloud ? "list cloud" : "list" });
-  const status = h("div", { role: "status" });
+  const status = h("div", { role: "status", tabIndex: -1 });
   let cursor = "";
   const more = h("button", { type: "button", class: "button", hidden: true }, "続きを表示");
+  const focusable = (row: Element | null | undefined) => row?.querySelector<HTMLElement>("a, button");
   const load = async () => {
+    const held = document.activeElement === more;
+    let first: HTMLElement | null | undefined;
     more.disabled = true;
     status.replaceChildren(h("p", { class: "loading" }, "読み込み中…"));
     try {
       const page = await api<Page<T>>(url(cursor));
-      list.append(...page.items.map((item) => h("li", {}, render(item))));
+      const added = page.items.map((item) => h("li", {}, render(item)));
+      list.append(...added);
+      first = focusable(added[0]);
       cursor = page.next_cursor ?? "";
       more.hidden = !page.next_cursor;
       more.textContent = "続きを表示";
@@ -67,6 +66,7 @@ function pager<T>(
       more.hidden = false;
     }
     more.disabled = false;
+    if (held && focusLost(more)) (first ?? (more.hidden ? (focusable(list.lastElementChild) ?? status) : more)).focus();
   };
   more.addEventListener("click", load);
   void load();
@@ -76,7 +76,6 @@ function pager<T>(
 export function home(view: HTMLElement) {
   const results = h("div");
   const input = h("input", { type: "search", name: "q", maxLength: 50, value: new URLSearchParams(location.search).get("q") ?? "" });
-  /** 検索語を URL に残して、戻ったときや共有したときに同じ結果を出す。 */
   const keep = (query: string) => history.replaceState(history.state, "", query ? `/?q=${encodeURIComponent(query)}` : "/");
   const show = () => {
     const query = input.value.trim();
@@ -89,7 +88,6 @@ export function home(view: HTMLElement) {
             { href: tagPath(tag.slug), class: "button", "data-size": sizeOf(tag.word_count ?? 0) },
             h("span", {}, pathName(tag.parent?.name, tag.name)),
             " ",
-            // 語がまだない辞書は、語数の降順なので末尾に並ぶ
             h("span", { class: "count" }, tag.word_count ? [`${num(tag.word_count)} 語`, tag.updated_at ? `更新日 ${date(tag.updated_at)}` : ""].filter(Boolean).join("・") : "準備中"),
           ),
         {
@@ -129,7 +127,6 @@ export function home(view: HTMLElement) {
   view.className = "home wide";
   view.append(
     h("h1", {}, "カテゴリから辞書を探す"),
-    // 画面の上に固定するので、view の直下に置く
     h(
       "search",
       {},
@@ -152,7 +149,6 @@ export function home(view: HTMLElement) {
   show();
 }
 
-/** 辞書の情報。無ければ、その画面を出して null を返す。 */
 export async function fetchTag(view: HTMLElement, slug: string): Promise<Tag | null> {
   try {
     return await api<Tag>(apiTag(slug));
@@ -167,7 +163,6 @@ export async function fetchTag(view: HTMLElement, slug: string): Promise<Tag | n
   }
 }
 
-// 並べる順は、制限の少ないものが先。
 const GROUPS: Record<string, { label: string; use: string }> = {
   open: { label: "自由に使える語", use: "再配布や商用利用の制限が少ない語です" },
   "by-sa": { label: "CC BY-SA の語", use: "作った辞書を配るときは、同じ条件（CC BY-SA）で公開します" },
@@ -186,7 +181,6 @@ export const LICENSES: Record<string, string> = {
   "GPL-2.0-only": "GPL 2.0（配るときは同じ条件にし、全文と著作権表示を添えます。無保証です）",
 };
 
-// 1 ファイルの語数の上限。crates/core/src/release.rs の WORDS_PER_PART と同じ値
 const WORDS_PER_PART = 100_000;
 const REASONS: Record<string, string> = {
   reading_too_long: "よみが長い",
@@ -194,7 +188,6 @@ const REASONS: Record<string, string> = {
 };
 
 type Format = "microsoft-ime" | "google" | "atok";
-/** 取り込み先の名前と手順。手順は各社の説明と画面の文言で確かめた内容だけを書く。 */
 const FORMATS: Record<Format, { label: string; os: string; steps: string[] }> = {
   "microsoft-ime": {
     label: "Microsoft IME",
@@ -229,7 +222,6 @@ type Device = "windows" | "mac" | "ios" | "android" | "other";
 
 function device(): Device {
   const agent = navigator.userAgent;
-  // iPadOS は Mac と名乗るので、タッチの有無で分ける
   if (/iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1)) return "ios";
   if (/Android/.test(agent)) return "android";
   if (/Windows/.test(agent)) return "windows";
@@ -237,16 +229,12 @@ function device(): Device {
   return "other";
 }
 
-/** 端末で使える形式を先にする。 */
 const order = (on: Device): Format[] => (on === "mac" ? ["google", "atok", "microsoft-ime"] : ["microsoft-ime", "google", "atok"]);
 
-/** 端末におすすめの形式。ファイルを取り込めない端末では無い。 */
 const recommended = (on: Device): Format | null => (on === "windows" ? "microsoft-ime" : on === "mac" ? "google" : null);
 
-/** 形式のボタン。押すと開始を伝え、その形式の手順（guides）を開く。below は、ボタンのすぐ下に置く。 */
 function formatButtons(release: Release, on: Device, guides: Map<string, HTMLDetailsElement>, below: Node[] = []): Node[] {
   const parts = (format: string) => release.files.filter((f) => f.format === format).length;
-  // 読み上げに乗るように、空のまま先に置く
   const status = h("p", { class: "download-status", role: "status" });
   const started = (format: string) => {
     const guide = guides.get(format);
@@ -279,7 +267,6 @@ function formatButtons(release: Release, on: Device, guides: Map<string, HTMLDet
   ];
 }
 
-/** 分けた理由と除いた語。ライセンスと出典は別の画面（`licenses`）にまとめている。 */
 function releaseNotes(release: Release): (HTMLElement | null)[] {
   const excluded = release.files.flatMap((f) =>
     f.excluded.map((e) => `${FORMATS[f.format as Format]?.label ?? f.format}: ${REASONS[e.reason] ?? reasonText(e.reason)} ${num(e.count)} 語を除いています`),
@@ -293,7 +280,6 @@ function releaseNotes(release: Release): (HTMLElement | null)[] {
 
 export const licensePath = (slug: string) => `${tagPath(slug)}/license`;
 
-/** ライセンスと出典への入り口。語を渡す画面には必ず添える。 */
 export const licenseLink = (slug: string): HTMLElement =>
   h(
     "div",
@@ -302,10 +288,9 @@ export const licenseLink = (slug: string): HTMLElement =>
     h("div", { class: "row" }, link(licensePath(slug), "ライセンスと出典を見る", "button small")),
   );
 
-/** 語のまとまりごとのライセンスと出典・著作権の表示。 */
-export async function licenses(view: HTMLElement, slug: string) {
+export async function licenses(view: HTMLElement, slug: string, current: () => boolean) {
   const info = await fetchTag(view, slug);
-  if (!info) return;
+  if (!info || !current()) return;
   if (info.slug !== slug) history.replaceState(history.state, "", licensePath(info.slug));
   const all = info.groups ?? {};
   const groups = sortedGroups(all);
@@ -324,7 +309,6 @@ export async function licenses(view: HTMLElement, slug: string) {
   );
 }
 
-/** ライセンスと出典・著作権の表示。 */
 function licenseNotes({ license, sources }: Terms): HTMLElement[] {
   return [
     h(
@@ -342,9 +326,7 @@ function downloadPanel(slug: string, version: number, counts: Record<string, { w
   const many = groups.length > 1;
   const name = (group: string) => `${groupLabel(group)}・${num(counts[group]?.word_count ?? 0)} 語`;
   const copyButton = (kind: string) => link(`${tagPath(slug)}/copy`, "1 語ずつコピーして iPhone・iPad に入れる", kind);
-  // 見出しは「ダウンロードへ移る」の行き先
   const heading = h("h2", { id: "download-heading", tabIndex: -1 }, "ダウンロード");
-  // 取り込み手順は 1 組だけ。端末におすすめの形式は最初から開く
   const guides = new Map(
     order(on).map((format) => [
       format,
@@ -358,7 +340,6 @@ function downloadPanel(slug: string, version: number, counts: Record<string, { w
   );
   const panel = h(
     "aside",
-    // 広い画面では、左の列に置く（main.ts）
     { class: "download-panel", "data-side": "" },
     heading,
     on === "ios"
@@ -387,7 +368,6 @@ function downloadPanel(slug: string, version: number, counts: Record<string, { w
   return panel;
 }
 
-/** 含まれる語と、よみか単語での検索。 */
 function wordList(slug: string, counts: Record<string, { word_count: number }>, groups: string[]): HTMLElement[] {
   const filled = groups.filter((group) => (counts[group]?.word_count ?? 0) > 0);
   const title = h("h2", {}, "含まれる語");
@@ -418,7 +398,6 @@ function wordList(slug: string, counts: Record<string, { word_count: number }>, 
         pager<Word>(
           (cursor) => `${apiTag(slug)}/words?group=${group}&q=${encodeURIComponent(query)}&cursor=${cursor}`,
           (word) => {
-            // 指摘の画面から戻る先と、カテゴリの指摘で最初に選ぶカテゴリを渡す
             const report = link(`/report?word=${word.id}&tag=${encodeURIComponent(slug)}`, "指摘", "button small");
             report.setAttribute("aria-label", `${word.surface} について指摘する`);
             return h("div", { class: "word" }, h("span", { class: "text" }, `${word.surface}（${word.reading}）`, h("small", {}, ` ${POS_LABELS[word.pos] ?? word.pos}`)), report);
@@ -449,10 +428,9 @@ function wordList(slug: string, counts: Record<string, { word_count: number }>, 
   return [title, search, results];
 }
 
-export async function tag(view: HTMLElement, slug: string) {
+export async function tag(view: HTMLElement, slug: string, current: () => boolean) {
   const info = await fetchTag(view, slug);
-  if (!info) return;
-  // 別名で開いたら、正規の URL にする
+  if (!info || !current()) return;
   if (info.slug !== slug) history.replaceState(history.state, "", tagPath(info.slug));
   view.className = "wide";
   const all = info.groups ?? {};
@@ -464,7 +442,6 @@ export async function tag(view: HTMLElement, slug: string) {
   const { parent, children = [] } = info;
   view.append(
     h("h1", {}, `${info.name} の辞書`),
-    // ダウンロードは本文の後ろにあるので、広い画面では移る入口を先に出す（style.css）
     ...(ready ? [link("#download-heading", "ダウンロードへ移る", "button jump")] : []),
     ...(parent
       ? [

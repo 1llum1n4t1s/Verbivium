@@ -13,7 +13,7 @@ API の `tags`（tag）は、画面の「カテゴリ」です。
 | `GET /tags/{slug}/releases/{version\|latest}?group=` | 1 つの版の、1 つのまとまりのファイルと出典 |
 | `GET /tags/{slug}/changes?group=&since=` | 版の間の差分（[12.7](sync-and-attribution.md)。未実装） |
 | `GET /tags/{slug}/words?group=&q=&offset=&cursor=&limit=` | 現在の語。閲覧用で、版より新しいことがあるので同期には使わない |
-| `GET /words/{id}` | 語の詳細、属するタグ、出典。非公開なら `removed: "hidden"`、出典が無くなった語は `removed: "removed"` だけを返す |
+| `GET /words/{id}` | 語の詳細、属するタグ、出典。非公開なら `removed: "hidden"`、出典が無くなった語は `removed: "removed"` だけを返す。どちらでもなく、公開中のカテゴリ（別名を除く）に生きた行が無い語は 404 |
 | `GET /sources`、`GET /sources/{id}` | 出典とライセンス |
 | `GET /submissions/{batch_id}` | 投稿の状態（12.10） |
 | `POST /submissions/{batch_id}/withdraw` | 取り下げ。本文は `{"items": [0, 2]}`、省略すると全部 |

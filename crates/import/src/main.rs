@@ -1,10 +1,3 @@
-//! 取込元のデータから、D1 に流す SQL を作る。
-//!
-//! - 日本郵便の郵便番号データ（UTF-8 版の `utf_ken_all.csv`）:
-//!   `verbivium-import <utf_ken_all.csv> <出力する SQL> [都道府県コード]`
-//! - 医学用語辞書 DMiME:
-//!   `verbivium-import dmime <dmime-manifest.json> <DMiME.tsv> <出力する SQL>`
-
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 
@@ -13,7 +6,6 @@ use verbivium_core::{Pos, Word};
 mod dmime;
 mod sql;
 
-/// 地名は都道府県で分けず、1 つのタグにまとめる。
 const JP_POST: sql::Target = sql::Target {
     source: 2,
     tag: "地名",
@@ -23,11 +15,9 @@ const JP_POST: sql::Target = sql::Target {
 #[derive(Debug, Default)]
 pub struct Extracted {
     pub words: BTreeSet<Word>,
-    /// 読みがひらがなにできない町域（数字を含むものなど）の数。
     pub unreadable: usize,
 }
 
-/// 「（」から後ろの注記を外し、町域の名前でないものは `None` にする。
 fn town<'a>(surface: &'a str, kana: &'a str) -> Option<(&'a str, &'a str)> {
     let surface = surface.split('（').next().unwrap_or_default();
     let kana = kana.split('（').next().unwrap_or_default();
@@ -40,7 +30,6 @@ fn town<'a>(surface: &'a str, kana: &'a str) -> Option<(&'a str, &'a str)> {
 
 pub fn extract(csv: &str, only: Option<usize>) -> Result<Extracted, String> {
     let mut extracted = Extracted::default();
-    // 長い町域は複数の行に分かれる。閉じ括弧が出るまでの続きの行は読まない
     let mut open = false;
     for (number, line) in csv.lines().enumerate() {
         let columns: Vec<&str> = line.split(',').map(|c| c.trim_matches('"')).collect();

@@ -1,8 +1,6 @@
-// Google ログインの欄と、登録した単語の画面。
-
 import { type Category, categoryName } from "./category";
-import { clearDrafts, draftsOf } from "./drafts";
-import { ApiFailure, api, date, dateTime, explain, forgetMe, h, link, loadConfig, loadMe, type Me, num, POS_LABELS, post, statusText } from "./dom";
+import { clearDrafts, draftsOf, isSending, sendingSettled } from "./drafts";
+import { ApiFailure, api, date, dateTime, explain, focusLost, forgetMe, h, link, loadConfig, loadMe, type Me, num, POS_LABELS, post, statusText } from "./dom";
 
 export type ReturnTo = "/submit" | "/me";
 
@@ -19,7 +17,6 @@ const LOGIN_MESSAGES: Record<string, string> = {
   failed: "ログインできませんでした。もう一度試してください",
 };
 
-/** ログインから戻ったときの結果。一度だけ出すので、URL から消す。 */
 export function loginMessage(): HTMLElement | null {
   const query = new URLSearchParams(location.search);
   const text = LOGIN_MESSAGES[query.get("login") ?? ""];
@@ -30,7 +27,6 @@ export function loginMessage(): HTMLElement | null {
   return text ? h("p", { class: "error", role: "alert" }, text) : null;
 }
 
-/** `before` は、画面を離れる直前にすること。 */
 export function loginPanel(returnTo: ReturnTo, before?: () => void): HTMLElement {
   return h("div", { class: "login" },
     h("ol", {},
@@ -59,7 +55,6 @@ interface Batch {
   accepted: number;
   rejected: number;
   withdrawn: number;
-  /** 先頭の 3 語の表記（消した語は除く）。 */
   words: string[];
   tags: string[];
 }
@@ -73,16 +68,13 @@ interface Item {
   surface: string;
   pos: string;
   tags: string[];
-  /** 「その他」で送った希望の名前。 */
   category_request: string | null;
 }
 
-/** 受け付けた slug の表示名。同じカテゴリの別名は 1 つにまとめる。 */
 const namesOf = (categories: Category[], slugs: string[]) => [...new Set(slugs.map((slug) => categoryName(categories, slug)))].join("・");
 
 const open =(item: Item) => item.status === "queued" || item.status === "accepted";
 
-/** 状態の言葉と、印の見た目。色だけに頼らず、言葉と枠線の形でも見分ける。 */
 const BADGES: Record<string, string> = {
   検査待ち: "waiting",
   公開中: "live",
@@ -92,14 +84,12 @@ const BADGES: Record<string, string> = {
 };
 const wordOf = (item: Item) => (item.surface ? `${item.surface}（${item.reading}）` : `${num(item.index + 1)} 語目（内容は残っていません）`);
 
-/** 取り下げの確認。取り下げる語を示し、戻せないことを伝える。 */
 function question(targets: Item[]): string {
   const SHOWN = 10;
   const rest = targets.length > SHOWN ? `\nほか ${num(targets.length - SHOWN)} 語` : "";
   return `次の ${num(targets.length)} 語を取り下げますか？\n${targets.slice(0, SHOWN).map(wordOf).join("\n")}${rest}\n\n取り下げは元に戻せません。配布済みのファイルからは消えません。`;
 }
 
-/** 受付を見分ける見出し。日時・先頭の語・カテゴリ・状態ごとの数。 */
 function heading(categories: Category[], batch: Batch): (HTMLElement | null)[] {
   const words = batch.words.length ? `「${batch.words.join("」「")}」${batch.total > batch.words.length ? "ほか" : ""}` : "内容は残っていません";
   const counts = ([["検査待ち", batch.queued], ["公開（準備中を含む）", batch.accepted], ["公開しない", batch.rejected], ["取り下げ済み", batch.withdrawn]] as const)
@@ -113,7 +103,6 @@ function heading(categories: Category[], batch: Batch): (HTMLElement | null)[] {
   ];
 }
 
-/** 受付 1 件。開いたときに中身を読む。`failed` は操作の失敗を受け持つ。 */
 function batchPanel(categories: Category[], batch: Batch, failed: (error: unknown, host: HTMLElement) => void) {
   const summary = h("summary", {});
   const showHeading = () => summary.replaceChildren(...heading(categories, batch).filter((node) => node !== null));
@@ -121,14 +110,12 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
   const body = h("div");
   const path = `/api/site/me/submissions/${encodeURIComponent(batch.batch_id)}`;
 
-  // 大きい受付を一度に描くと固まるので、この語数ずつ足す。
   const PAGE = 500;
   const draw = (items: Item[]) => {
     const tally = (status: string) => items.filter((item) => item.status === status).length;
     Object.assign(batch, { queued: tally("queued"), accepted: tally("accepted"), rejected: tally("rejected"), withdrawn: tally("withdrawn") });
     batch.words = items.filter((item) => item.surface).slice(0, 3).map((item) => item.surface);
     showHeading();
-    /** 選んだ語の番号。まだ描いていない語も選べる。 */
     const chosen = new Set<number>();
     let shown = PAGE;
     const only = h("select", {}, ["", ...Object.keys(BADGES)].map((value) => h("option", { value }, value || "すべての状態")));
@@ -173,7 +160,6 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
       return h("li", { class: "word" },
         h("label", { class: "pick" }, box, h("span", {}, wordOf(item), h("small", {}, ` ${[POS_LABELS[item.pos], namesOf(categories, item.tags)].join(" ")}`))),
         h("span", { class: `badge ${BADGES[statusText(item)] ?? ""}` }, statusText(item)),
-        // カテゴリが決まるまでは、希望の名前を出す
         item.category_request && !item.tags.length
           ? h("p", { class: "help row-note" }, item.status === "queued" ? `カテゴリ決定待ち（希望: ${item.category_request}）` : `希望したカテゴリ: ${item.category_request}`)
           : null,
@@ -188,7 +174,7 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
         list.append(...added);
         shown += PAGE;
         more.hidden = shown >= visible().length;
-        added[0]?.querySelector("input")?.focus();
+        (added.map((entry) => entry.querySelector<HTMLInputElement>("input:enabled")).find(Boolean) ?? summary).focus();
       },
     }, "続きを表示");
     const render = () => {
@@ -231,9 +217,8 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
       more,
       ...(remaining.length
         ? [
-            // 長い一覧でも届くように、この受付を見ている間は画面の下に残す。複数開いても、受付の枠の外へは出ない
             h("div", { class: "action-bar pick-bar" },
-              h("p", { class: "help" }, `${dateTime(batch.created_at)}${batch.words.length ? `「${batch.words[0]}」ほか` : ""}の受付`),
+              h("p", { class: "help" }, `${dateTime(batch.created_at)}${batch.words.length ? `「${batch.words[0]}」${batch.total > 1 ? "ほか" : ""}` : ""}の受付`),
               picked,
               message,
             ),
@@ -251,6 +236,7 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
     try {
       draw((await api<{ items: Item[] }>(path)).items);
     } catch (error) {
+      loaded = false;
       failed(error, body);
     }
   };
@@ -266,7 +252,6 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
 
 interface Listing {
   items: Batch[];
-  /** 続きがあるときだけ入る。 */
   next: string | null;
 }
 
@@ -275,7 +260,6 @@ const listing = (before?: string) => api<Listing>(`/api/site/me/submissions${bef
 const expired = (error: unknown) => error instanceof ApiFailure && error.status === 401;
 const EXPIRED = "ログインが切れました。もう一度ログインしてください";
 
-/** 受付の一覧。続きは、押すたびに下へ足す。 */
 function batchList(categories: Category[], first: Listing, failed: (error: unknown, host: HTMLElement) => void) {
   if (!first.items.length) return h("p", {}, "まだ登録はありません。");
   let next = first.next;
@@ -297,6 +281,9 @@ function batchList(categories: Category[], first: Listing, failed: (error: unkno
         added[0]?.querySelector("summary")?.focus();
       } catch (error) {
         failed(error, message);
+        more.disabled = false;
+        if (focusLost(more)) more.focus();
+        return;
       }
       more.disabled = false;
     },
@@ -305,10 +292,10 @@ function batchList(categories: Category[], first: Listing, failed: (error: unkno
 }
 
 export async function mypage(view: HTMLElement) {
+  forgetMe();
   const notice = loginMessage();
   const content = h("div");
   view.append(h("h1", {}, "登録した単語"), ...(notice ? [notice] : []), content);
-  // ログインを必須にする前の登録がある人だけが開く
   const anonymous = () =>
     h("details", { class: "batch anonymous" },
       h("summary", {}, "ログインなしで登録した語がある方へ"),
@@ -321,10 +308,10 @@ export async function mypage(view: HTMLElement) {
       content.replaceChildren(loginPanel("/me"), anonymous());
       return;
     }
-    // 途中でログインが切れたら、ログインの欄に戻す
+    draftsOf(me.user_key);
     const failed = (error: unknown, host: HTMLElement) => {
       if (expired(error)) {
-        void reload(EXPIRED);
+        reload(EXPIRED).catch(() => host.replaceChildren(h("span", { class: "error" }, "ログインが切れました。画面を読み直してください")));
         return;
       }
       host.replaceChildren(h("span", { class: "error" }, `${(error as Error).message}。時間をおいて、もう一度試してください`));
@@ -334,25 +321,36 @@ export async function mypage(view: HTMLElement) {
       first = await listing();
     } catch (error) {
       if (!expired(error)) throw error;
-      // `me` は前の結果を覚えているので、ここで切れていると分かることがある
       forgetMe();
       content.replaceChildren(h("p", { class: "error", role: "alert" }, EXPIRED), loginPanel("/me"), anonymous());
       return;
     }
     const { categories } = await loadConfig();
     const message = h("p", { role: "status" });
-    // 削除のボタンは画面の下にあるので、失敗はそのすぐ下に出す
     const deleteMessage = h("p", { role: "status" });
     const act = async (path: string, done: string, at = message) => {
+      let refusal = "";
       try {
-        await post(path, {});
-        clearDrafts();
-        await reload(done);
+        if (isSending()) at.textContent = "単語の送信が終わるのを待っています…";
+        await sendingSettled();
+        forgetMe();
+        const now = await loadMe();
+        if (!now.logged_in) refusal = "ログインが切れたため、実行しませんでした";
+        else if (now.user_key !== me.user_key) refusal = "ログインしている利用者が変わったため、実行しませんでした";
+        else {
+          await post(path, {});
+          clearDrafts();
+        }
       } catch (error) {
         failed(error, at);
+        return;
+      }
+      try {
+        await reload(refusal || done);
+      } catch {
+        at.textContent = `${refusal || "完了しました"}。画面を読み直してください`;
       }
     };
-    // この利用者の下書きの語数。ログアウトと削除で消えるので、先に知らせる
     const unsent = () => {
       const saved = draftsOf(me.user_key);
       return saved ? saved.file.length + saved.direct.length : 0;
@@ -371,7 +369,6 @@ export async function mypage(view: HTMLElement) {
       message,
       h("h2", {}, "受付の一覧"),
       batchList(categories, first, failed),
-      // 取り下げの近くで押し間違えないように、折りたたみの中に置く
       h("details", { class: "batch account" },
         h("summary", {}, "アカウントの削除"),
         h("p", {}, "登録した語は残ります（CC0 は撤回できません）。消したい語は先に取り下げてください。"),

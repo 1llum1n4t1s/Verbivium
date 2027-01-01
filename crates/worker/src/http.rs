@@ -1,5 +1,3 @@
-//! 応答の形（JSON・エラー・キャッシュ・CORS）と、D1 の共通の呼び出し。
-
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Serialize;
@@ -36,7 +34,6 @@ impl ApiError {
 
 impl From<worker::Error> for ApiError {
     fn from(error: worker::Error) -> ApiError {
-        // 内部の内容はログにだけ残す
         worker::console_error!("{error}");
         ApiError::new(500, "internal", "サーバー側で失敗しました")
     }
@@ -95,7 +92,6 @@ pub fn decode_cursor(cursor: &str) -> Result<String> {
         .ok_or_else(|| ApiError::invalid("cursor が正しくありません"))
 }
 
-/// パスの `%xx` を戻す。UTF-8 にならなければ `None`。
 pub fn percent_decode(text: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
@@ -134,7 +130,6 @@ fn body<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     serde_json::to_vec(value).map_err(|_| ApiError::new(500, "internal", "応答を作れません"))
 }
 
-/// キャッシュしない JSON。
 pub fn private_json<T: Serialize>(status: u16, value: &T) -> Result<Response> {
     response(
         status,
@@ -146,7 +141,6 @@ pub fn private_json<T: Serialize>(status: u16, value: &T) -> Result<Response> {
     )
 }
 
-/// `ETag` を付け、内容が同じなら 304 を返す。
 pub fn cached_json<T: Serialize>(req: &Request, max_age: u32, value: &T) -> Result<Response> {
     let bytes = body(value)?;
     let etag = format!("W/\"{}\"", &hex(&Sha256::digest(&bytes))[..32]);

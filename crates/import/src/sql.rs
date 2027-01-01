@@ -1,28 +1,19 @@
-//! 取込の結果を、差分を反映する SQL にする。
-
 use std::collections::BTreeSet;
 
 use verbivium_core::Word;
 
-/// 取込元ごとに違う値。
 pub struct Target {
-    /// `sources` の行の番号。
     pub source: i64,
-    /// 取り込む語すべてに付けるタグ。
     pub tag: &'static str,
-    /// 版ごとに書き換える出典の説明。書き換えない取込元は `None`。
     pub notice: Option<Notice>,
 }
 
 pub struct Notice {
-    /// 今の版の説明にだけ含まれる文字列。含まなければ書き換えて、版を作り直す。
     pub marker: String,
-    /// `{date}` は、書き換えた日にする。
     pub text: String,
 }
 
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
-/// D1 の 1 文の上限（100 KB）に収める。
 const ROWS_PER_STATEMENT: usize = 300;
 
 fn quote(text: &str) -> String {
@@ -53,7 +44,6 @@ pub fn generate(words: &BTreeSet<Word>, target: &Target) -> String {
     }
     let guard = "(SELECT ok FROM import_guard) = 1";
     let missing_tag = "NOT EXISTS (SELECT 1 FROM import_staging s WHERE s.word_id = word_tags.word_id AND s.tag_id = word_tags.tag_id) AND word_tags.tag_id IN (SELECT tag_id FROM import_staging)";
-    // 利用者の指摘でカテゴリから外した（語, カテゴリ）は、取込でも戻さない。別名の行も同じカテゴリとして見る
     let reported = |table: &str| {
         format!(
             "EXISTS (SELECT 1 FROM word_tags r WHERE r.word_id = {table}.word_id AND r.removed_reason = 'report' \
@@ -61,7 +51,6 @@ AND COALESCE((SELECT alias_of FROM tags WHERE id = r.tag_id), r.tag_id) = COALES
         )
     };
     let (reported_s, reported) = (reported("s"), reported("import_staging"));
-    // 説明が変わる版では、語が同じでもタグの版を作り直す
     let (renewed, relabel) = match &target.notice {
         None => (String::new(), String::new()),
         Some(notice) => {
@@ -78,8 +67,6 @@ AND COALESCE((SELECT alias_of FROM tags WHERE id = r.tag_id), r.tag_id) = COALES
             )
         }
     };
-    // 件数が大きく減ったときは何も反映しない（取込元の不具合で辞書が空になるのを防ぐ）。
-    // 比べるのも消すのも、今回の出力にあるタグだけ
     sql.push_str(&format!(
         "INSERT INTO import_guard SELECT CASE WHEN \
 (SELECT COUNT(*) FROM (SELECT DISTINCT reading, surface, pos, tag FROM import_staging)) * 10 >= \
@@ -91,15 +78,16 @@ UPDATE import_staging SET
   tag_id = (SELECT id FROM tags t WHERE t.slug = import_staging.tag)
 WHERE {guard};
 UPDATE tags SET dirty = dirty + 1, updated_at = {NOW} WHERE {guard} AND id IN (
-  SELECT s.tag_id FROM import_staging s WHERE NOT EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = s.word_id AND wt.tag_id = s.tag_id AND wt.source_id = {source} AND wt.removed_at IS NULL) AND NOT {reported_s}
+  SELECT s.tag_id FROM import_staging s WHERE NOT EXISTS (SELECT 1 FROM word_tags wt JOIN word_sources ws ON ws.word_id = wt.word_id AND ws.source_id = wt.source_id AND ws.removed_at IS NULL WHERE wt.word_id = s.word_id AND wt.tag_id = s.tag_id AND wt.source_id = {source} AND wt.removed_at IS NULL) AND NOT {reported_s}
   UNION SELECT word_tags.tag_id FROM word_tags WHERE source_id = {source} AND removed_at IS NULL AND {missing_tag}{renewed});
 {relabel}INSERT INTO word_sources (word_id, source_id, added_at) SELECT DISTINCT word_id, {source}, {NOW} FROM import_staging WHERE {guard}
   ON CONFLICT (word_id, source_id) DO UPDATE SET removed_at = NULL, removed_reason = NULL;
-INSERT INTO word_tags (word_id, tag_id, source_id, added_at) SELECT DISTINCT word_id, tag_id, {source}, {NOW} FROM import_staging WHERE {guard} AND NOT {reported}
-  ON CONFLICT (word_id, tag_id, source_id) DO UPDATE SET removed_at = NULL, removed_reason = NULL WHERE word_tags.removed_reason IS NOT 'report';
+INSERT INTO word_tags (word_id, tag_id, source_id, added_at, removed_at, removed_reason) SELECT DISTINCT word_id, tag_id, {source}, {NOW}, CASE WHEN {reported} THEN {NOW} END, CASE WHEN {reported} THEN 'report' END FROM import_staging WHERE {guard}
+  ON CONFLICT (word_id, tag_id, source_id) DO UPDATE SET removed_at = excluded.removed_at, removed_reason = excluded.removed_reason WHERE word_tags.removed_at IS NOT NULL AND word_tags.removed_reason IS NOT 'report';
 UPDATE word_tags SET removed_at = {NOW}, removed_reason = 'source_removed' WHERE {guard} AND source_id = {source} AND removed_at IS NULL AND {missing_tag};
 UPDATE word_sources SET removed_at = {NOW}, removed_reason = 'source_removed' WHERE {guard} AND source_id = {source} AND removed_at IS NULL
-  AND NOT EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = word_sources.word_id AND wt.source_id = {source} AND wt.removed_at IS NULL);
+  AND NOT EXISTS (SELECT 1 FROM word_tags wt WHERE wt.word_id = word_sources.word_id AND wt.source_id = {source} AND wt.removed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM import_staging s WHERE s.word_id = word_sources.word_id);
 UPDATE sources SET last_imported_at = {NOW} WHERE id = {source} AND {guard};
 DELETE FROM import_staging;
 -- 何も反映しなかったときは、NOT NULL 違反で実行を失敗させて知らせる

@@ -1,6 +1,3 @@
-//! Microsoft IME・Google 日本語入力（Mozc）・ATOK のタブ区切りテキストの読み書き。
-//! KuzuKey の `dictionary_transfer.rs` を元にしている。
-
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +12,6 @@ pub enum Format {
     Atok,
 }
 
-/// (正本の品詞, Microsoft IME, Google, ATOK)
 const POS_NAMES: [(Pos, &str, &str, &str); 8] = [
     (Pos::Noun, "名詞", "名詞", "名詞"),
     (Pos::ProperNoun, "固有名詞", "固有名詞", "固有一般"),
@@ -30,9 +26,7 @@ const POS_NAMES: [(Pos, &str, &str, &str); 8] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PosMatch {
     Mapped(Pos),
-    /// 同じ品詞が無いので、名詞にする。
     AsNoun,
-    /// 抑制単語など。名詞にすると逆の働きになる。
     Special,
     Unsupported,
     Unknown,
@@ -47,7 +41,6 @@ fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
-/// BOM、UTF-8、Shift_JIS（CP932）の順に判定する。判別できなければ `None`。
 pub fn decode(bytes: &[u8]) -> Option<String> {
     if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
         return std::str::from_utf8(rest).ok().map(str::to_string);
@@ -58,7 +51,6 @@ pub fn decode(bytes: &[u8]) -> Option<String> {
     if let Some(rest) = bytes.strip_prefix(b"\xFE\xFF") {
         return utf16(rest, u16::from_be_bytes);
     }
-    // BOM の無い UTF-16 は UTF-8 としても読めてしまうので、NUL があれば判別できないものにする
     if bytes.contains(&0) {
         return None;
     }
@@ -70,7 +62,6 @@ pub fn decode(bytes: &[u8]) -> Option<String> {
         .map(|text| text.into_owned())
 }
 
-/// Mozc と同じ整え方。全角英数を半角に、半角カナを全角にし、`:` から後ろと末尾の `$`・`*` を外す。
 fn normalize_pos(raw: &str) -> String {
     let narrow: String = widen_kana(raw.trim())
         .chars()
@@ -83,7 +74,6 @@ fn normalize_pos(raw: &str) -> String {
     name.trim_end_matches(['$', '*']).trim().to_string()
 }
 
-/// ATOK の品詞番号。
 fn atok_number(number: u32) -> PosMatch {
     match number {
         1 => PosMatch::Mapped(Pos::Noun),
@@ -181,10 +171,8 @@ fn map_pos(raw: &str, numeric: bool) -> PosMatch {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Parsed {
-    /// 使える語。ファイル内の重複は除いてある。コメント欄は持ち出さない。
     pub words: Vec<Word>,
     pub duplicates: usize,
-    /// 除いた行の、理由ごとの数。
     pub excluded: BTreeMap<&'static str, usize>,
 }
 
@@ -192,7 +180,6 @@ fn parse_line(line: &str, numeric: bool) -> Result<Word, &'static str> {
     if looks_private(line) {
         return Err("メールアドレス・電話番号・郵便番号らしい文字がある");
     }
-    // 使うのは 3 列目まで。タブの多い行で、列の分だけメモリを使わないようにする
     let columns: Vec<&str> = line.splitn(4, '\t').collect();
     let &[reading, surface, ..] = columns.as_slice() else {
         return Err("列が足りない");
@@ -207,7 +194,6 @@ fn parse_line(line: &str, numeric: bool) -> Result<Word, &'static str> {
     Word::normalized(reading, surface, pos)
 }
 
-/// `!` か `#` で始まる行は、どの形式でも見出しかコメント。
 pub fn parse(text: &str) -> Parsed {
     let lines = || text.split(['\r', '\n']);
     let numeric = lines().next().is_some_and(|first| {
@@ -229,7 +215,6 @@ pub fn parse(text: &str) -> Parsed {
     parsed
 }
 
-/// ATOK は読みが 32 文字まで（濁点・半濁点の付く字は 2 文字分）で、長音では始められない。
 pub fn atok_rejects(reading: &str) -> Option<&'static str> {
     const VOICED: &str = "がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽゔ";
     let length: usize = reading
@@ -245,7 +230,6 @@ pub fn atok_rejects(reading: &str) -> Option<&'static str> {
     }
 }
 
-/// 各製品が取り込める形にする。Microsoft IME と ATOK は BOM 付きの UTF-16LE、Google は BOM 付きの UTF-8。
 pub fn generate(format: Format, words: &[Word]) -> Vec<u8> {
     let mut text = String::from(match format {
         Format::MicrosoftIme => {
@@ -257,21 +241,18 @@ pub fn generate(format: Format, words: &[Word]) -> Vec<u8> {
     });
     for word in words {
         let (_, microsoft, google, atok) = POS_NAMES[word.pos as usize];
-        // ATOK の辞書の書き方に合わせる（Shift_JIS に無い「ゔ」は「う゛」）
         let (reading, pos) = match format {
             Format::MicrosoftIme => (word.reading.clone(), microsoft),
             Format::Google => (word.reading.clone(), google),
             Format::Atok => (word.reading.replace('ゔ', "う゛"), atok),
         };
         text.extend([&reading, "\t", &word.surface, "\t", pos]);
-        // Google は 4 列目を常に書く
         if format == Format::Google {
             text.push('\t');
         }
         text.push_str("\r\n");
     }
     match format {
-        // Mozc は BOM が無いと文字コードを推定するので、Shift_JIS と誤ることがある
         Format::Google => [b"\xEF\xBB\xBF", text.as_bytes()].concat(),
         Format::MicrosoftIme | Format::Atok => std::iter::once(0xFEFF)
             .chain(text.encode_utf16())

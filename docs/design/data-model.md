@@ -8,9 +8,9 @@
 |---|---|
 | `words` | id, reading, surface, pos。（reading, surface, pos）で一意 |
 | `sources` | id, name, url, license_id, attribution, last_imported_at |
-| `word_sources` | word_id, source_id, source_key, added_at, removed_at |
+| `word_sources` | word_id, source_id, added_at, removed_at。（word_id, source_id）が主キー |
 | `tags` | id, slug, name, description, alias_of, parent_id（親のカテゴリ）, created_by（`operator` か `ai`）, release_attempted_at（版の生成を試した時刻）, dirty（版に反映していない変更の数）, fingerprint（最新の版の内容の指紋） |
-| `word_tags` | word_id, tag_id, added_at, removed_at |
+| `word_tags` | word_id, tag_id, source_id, added_at, removed_at。（word_id, tag_id, source_id）が主キー |
 | `users` | id, google_sub（一意）, created_at |
 | `sessions` | token_hash（Cookie の値の SHA-256）, user_id, created_at, expires_at |
 | `submissions` | id, user_id（ログインを必須にする前の登録と、削除したアカウントの登録は空）, batch_id, source_hash, withdraw_token_hash, reading, surface, pos, tags（決まったカテゴリの slug の JSON 配列。決定待ちは `[]`）, category_request（「その他」で送られた希望の名前）, terms_version, status, check_result, created_at |
@@ -62,6 +62,6 @@
 
 ### 削除と版
 
-- 取込元から消えた語と取り下げた語は、行を消さず `removed_at` を入れる。
+- 取込元から消えた語と取り下げた語は、行を消さず `removed_at` を入れる。利用者の投稿の出典（`word_sources` の `source_id = 1`）は、受け入れた投稿が残る語では、指摘で所属がすべて外れていても消さない。
 - カテゴリの版は作った後に書き換えない。差分は版の比較で作る。巻き戻しは前の内容で新しい版を作り、番号は戻さない。
 - 取込で件数が大きく減ったときは、何も反映せず取込を失敗で終わらせ、管理者の確認を待つ。取込元の不具合で辞書が空になるのを防ぎます。

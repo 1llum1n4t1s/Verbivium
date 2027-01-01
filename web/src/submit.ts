@@ -1,13 +1,10 @@
-// 投稿（ファイル・1 語ずつ・投稿用 URL）、鍵での状態の確認と取り下げ、指摘。
-
 import { loginMessage, loginPanel } from "./account";
 import { categoryName, findCategory, ordered, pickCategory, restoreChoice } from "./category";
 import { collector, keyOf } from "./collector";
-import { type Draft, draftsOf, loadDrafts, saveDrafts, setGuard } from "./drafts";
-import { ApiFailure, api, explain, field, forgetMe, h, link, loadConfig, loadMe, num, POS_LABELS, post, statusText, turnstile } from "./dom";
+import { type Draft, draftsOf, loadDrafts, saveDrafts, sendingSettled, setGuard } from "./drafts";
+import { ApiFailure, api, explain, field, focusLost, forgetMe, h, link, loadConfig, loadMe, num, POS_LABELS, post, statusText, turnstile } from "./dom";
 import { parseFragment } from "./fragment";
 
-/** ログインで画面を離れる間、投稿用 URL の語を置いておく場所。 */
 const SAVED_HASH = "verbivium:submit-hash";
 const SAVED_FOR = 30 * 60 * 1000;
 
@@ -24,10 +21,11 @@ function restoreHash() {
   if (Date.now() - at < SAVED_FOR) history.replaceState(history.state, "", location.pathname + location.search + hash);
 }
 
-export async function submit(view: HTMLElement) {
-  // 別のタブでログインし直した後でも下書きの持ち主を取り違えないように、取り直す
+export async function submit(view: HTMLElement, current: () => boolean) {
   forgetMe();
   const me = await loadMe();
+  await sendingSettled();
+  if (!current()) return;
   const notice = loginMessage();
   restoreHash();
   const { words: linked, via } = parseFragment(location.hash, POS_LABELS);
@@ -44,6 +42,7 @@ export async function submit(view: HTMLElement) {
     return;
   }
   const config = await loadConfig();
+  if (!current()) return;
   const restore = (d: Draft): Draft => ({ reading: d.reading, surface: d.surface, pos: d.pos, selected: d.selected, ...restoreChoice(config.categories, d) });
   const file: Draft[] = saved?.file.map(restore) ?? [];
   const direct: Draft[] = saved?.direct.map(restore) ?? [];
@@ -56,24 +55,42 @@ export async function submit(view: HTMLElement) {
   const source = via || saved?.via || "";
   const fromLink = linked.length > 0 || Boolean(saved?.linked && saved.direct.length);
 
+  let doubtful = Boolean(saved?.unconfirmed);
+  const doubt = h(
+    "div",
+    { class: "summary error", role: "alert", tabIndex: -1, hidden: !doubtful },
+    h("p", {}, h("strong", {}, "送った結果を確かめられませんでした")),
+    h("p", {}, "登録されている場合があります。送り直す前に、", h("a", { href: "/me", target: "_blank" }, "登録した単語（別のタブ）"), "で確かめてください。一覧は残っています。"),
+    h("button", { type: "button", class: "button small", onclick: () => {
+      doubtful = false;
+      doubt.hidden = true;
+      save();
+      buttons.find((button) => button.tabIndex === 0)?.focus();
+    } }, "確かめました"),
+  );
+  const unconfirmed = () => {
+    doubtful = true;
+    doubt.hidden = false;
+    save();
+    doubt.focus();
+  };
+
   let timer = 0;
-  /** 保存できたら true。 */
   const save = () => {
     clearTimeout(timer);
     const [files, typed] = items;
-    const ok = saveDrafts({ owner: me.user_key, file, direct, common: { file: files!.shared(), direct: typed!.shared() }, via: source, linked: fromLink });
+    const ok = saveDrafts({ owner: me.user_key, file, direct, common: { file: files!.shared(), direct: typed!.shared() }, via: source, linked: fromLink, unconfirmed: doubtful });
     for (const item of items) item.warn(ok ? "" : "一覧が大きすぎて、下書きを保存できません。この画面を移ったり閉じたりすると、一覧は消えます。");
     return ok;
   };
-  /** 打っている間はまとめて保存し、`now` ならすぐ保存する。 */
   const changed = (now = false) => {
     clearTimeout(timer);
     if (now) save();
     else timer = setTimeout(save, 400) as unknown as number;
   };
   const items = [
-    { title: "ファイルから", ...collector({ config, kind: "file", drafts: file, via: "", linked: false, shared: restoreChoice(config.categories, saved?.common.file), changed }) },
-    { title: "1 語ずつ", ...collector({ config, kind: "direct", drafts: direct, via: source, linked: fromLink, shared: restoreChoice(config.categories, saved?.common.direct), changed }) },
+    { title: "ファイルから", ...collector({ config, kind: "file", drafts: file, via: "", linked: false, shared: restoreChoice(config.categories, saved?.common.file), changed, owner: me.user_key, unconfirmed }) },
+    { title: "1 語ずつ", ...collector({ config, kind: "direct", drafts: direct, via: source, linked: fromLink, shared: restoreChoice(config.categories, saved?.common.direct), changed, owner: me.user_key, unconfirmed }) },
   ];
   const buttons = items.map(({ title, panel }, index) => {
     const button = h("button", { type: "button", class: "button", role: "tab", id: `tab-${index}`, onclick: () => select(index) }, title);
@@ -104,22 +121,21 @@ export async function submit(view: HTMLElement) {
     },
   }, buttons);
   bar.setAttribute("aria-label", "語の集め方");
-  view.append(h("h1", {}, "単語を登録する"), ...(notice ? [notice] : []), bar, ...items.map((item) => item.panel));
-  // 投稿用 URL で開いたときや下書きがあるときは、語が入っている方を出す
+  view.append(h("h1", {}, "単語を登録する"), ...(notice ? [notice] : []), doubt, bar, ...items.map((item) => item.panel));
   select(linked.length || (!file.length && direct.length) ? 1 : 0);
-  // 出さなかったタブの一覧も描いておく
   for (const item of items) if (item.panel.hidden) item.shown();
-  if (file.length || direct.length) save();
-  setGuard(() => {
-    // 別の画面に移った後で読み込みが終わったときは、何も聞かない
+  if ((file.length || direct.length) && save() && linked.length) history.replaceState(history.state, "", location.pathname + location.search);
+  const question = () => {
     if (!view.isConnected) return null;
     const total = file.length + direct.length;
     const ok = save();
-    if (!total) return null;
-    return ok
+    const typing = items.some((item) => item.typing()) ? "入力途中の内容は残りません。" : "";
+    if (!total) return typing && `${typing}この画面を離れますか？`;
+    return typing + (ok
       ? `未送信の語が ${num(total)} 語あります。この画面を離れますか？下書きはこのタブに残り、「単語を登録する」に戻ると続きから送れます。`
-      : `未送信の語が ${num(total)} 語あります。下書きを保存できないため、離れると一覧は消えます。離れますか？`;
-  });
+      : `未送信の語が ${num(total)} 語あります。下書きを保存できないため、離れると一覧は消えます。離れますか？`);
+  };
+  setGuard(question, () => !view.isConnected || (save() && !items.some((item) => item.typing())));
 }
 
 export function withdraw(view: HTMLElement) {
@@ -189,7 +205,6 @@ export function withdraw(view: HTMLElement) {
   );
 }
 
-/** 指摘の理由。`kind` は API の値で、並びは画面の並び。 */
 const REASONS = [
   { kind: "reading", label: "よみが違う" },
   { kind: "surface", label: "単語の表記が違う" },
@@ -218,14 +233,12 @@ export async function report(view: HTMLElement) {
     view.append(h("h1", {}, "語について指摘する"), h("p", {}, "この語は公開していません。"), h("p", {}, back()));
     return;
   }
-  // 公開中の正本のカテゴリ（子と親の両方）。無ければ「カテゴリが違う」は選べない
   const order = ordered(config.categories).map((c) => c.slug);
   const rank = (slug: string) => (order.includes(slug) ? order.indexOf(slug) : order.length);
   const tags = [...(word.tags ?? [])].sort((a, b) => rank(a) - rank(b));
   const reasons = REASONS.filter((reason) => reason.kind !== "category" || tags.length > 0);
   const choices = reasons.map((reason) => h("input", { type: "radio", name: "reason", value: reason.kind }));
   const categoryChoices = tags.map((slug) => h("input", { type: "radio", name: "category", value: slug }));
-  // `?tag` が語の公開中のカテゴリならそれを、カテゴリが 1 つだけならそれを、最初から選ぶ
   const hinted = query.get("tag") ? findCategory(config.categories, query.get("tag")!)?.slug : undefined;
   const first = categoryChoices.find((input) => input.value === hinted) ?? (categoryChoices.length === 1 ? categoryChoices[0] : undefined);
   if (first) first.checked = true;
@@ -233,9 +246,7 @@ export async function report(view: HTMLElement) {
   const widget = h("div");
   const verify = turnstile(widget, config.turnstile_site_key);
   const send = h("button", { type: "submit", class: "button primary" }, "指摘を送る");
-  // 成功は通常の表示、失敗は警告の表示にする
   const done = h("div", { role: "status" });
-  // 欄の誤りは欄の直下に出し、それ以外の失敗は送信ボタンの前に出す
   const failed = h("p", { role: "alert", class: "error" });
   const refuse = (text: string) => {
     failed.textContent = text;
@@ -243,7 +254,6 @@ export async function report(view: HTMLElement) {
   const reasonError = h("p", { class: "error", id: "report-reason-error" });
   const detailError = h("p", { class: "error", id: "report-detail-error" });
   const categoryError = h("p", { class: "error", id: "report-category-error" });
-  // 「カテゴリが違う」を選んだときだけ、どのカテゴリについてかを尋ねる
   const categorySet = h(
     "fieldset",
     { hidden: true },
@@ -306,6 +316,7 @@ export async function report(view: HTMLElement) {
         return;
       }
       if (!verify.token()) return refuse("人の操作の確認が終わってから、もう一度押してください");
+      const held = document.activeElement === send;
       send.disabled = true;
       send.textContent = "送信中…";
       try {
@@ -326,6 +337,7 @@ export async function report(view: HTMLElement) {
       }
       send.disabled = false;
       send.textContent = "指摘を送る";
+      if (held && !form.hidden && focusLost(send)) send.focus();
     },
   },
     h("fieldset", {}, h("legend", {}, "理由"), choices.map((input) => h("label", { class: "check" }, input, reasons.find((reason) => reason.kind === input.value)!.label)), reasonError),

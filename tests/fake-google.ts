@@ -1,6 +1,3 @@
-// 手元の確認だけで使う偽の Google。`AUTH_TEST_BASE:http://127.0.0.1:8796` の wrangler dev と組み合わせる。
-// 単体で流すと（`bun tests/fake-google.ts`）、画面の確認用に、ログインの画面を開くだけで利用者 ID を返す。
-
 export const CLIENT_ID = "test-client";
 export const CLIENT_SECRET = "test-secret";
 export const VARS = [
@@ -19,14 +16,10 @@ interface Grant {
 
 export interface LoginOptions {
   returnTo?: string;
-  /** ID トークンの項目を差し替えて、確認の失敗を作る。 */
   claims?: Record<string, unknown>;
-  /** 認可のときと違う PKCE の値にする。 */
   badChallenge?: boolean;
-  /** callback に渡す state を差し替える。 */
   state?: string;
   withoutCookie?: boolean;
-  /** 前のセッションの Cookie。 */
   session?: string;
 }
 
@@ -57,7 +50,7 @@ export function startFakeGoogle(browserSub = "browser-user") {
       const form = new URLSearchParams(await request.text());
       const code = form.get("code") ?? "";
       const grant = codes.get(code);
-      codes.delete(code); // code は 1 回だけ使える
+      codes.delete(code);
       const ok =
         grant &&
         form.get("client_id") === CLIENT_ID &&
@@ -78,7 +71,6 @@ export function startFakeGoogle(browserSub = "browser-user") {
     },
   });
 
-  /** start から callback までを通す。`cookie` は、できたセッションの Cookie（失敗なら空）。 */
   async function login(base: string, sub: string, options: LoginOptions = {}) {
     const start = await fetch(`${base}/api/site/auth/google/start?return=${encodeURIComponent(options.returnTo ?? "/me")}`, { redirect: "manual" });
     const authorize = new URL(start.headers.get("Location")!, base);

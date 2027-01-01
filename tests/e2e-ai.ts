@@ -1,5 +1,3 @@
-// AI 検査の通しの確認。Nuntius の代わりをこの中で立て、手元の wrangler dev を自分で起動する。
-// 実際の AI は呼ばない。`.dev.vars`（README）と `bun run build` が要る。`bun tests/e2e-ai.ts` で流す。
 import { $ } from "bun";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,22 +16,17 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
   console.log(`${ok ? "OK  " : "NG  "}${name}${ok ? "" : " " + JSON.stringify(detail)?.slice(0, 400)}`);
 };
 
-// Nuntius の代わり。語句や希望の名前に含まれる印で、判定を返す
-let mode: "normal" | "limit" | "no-session" | "expired-once" = "normal";
+let mode: "normal" | "limit" | "monthly-requests" | "monthly-tokens" | "no-session" | "expired-once" | "words-down" = "normal";
 let sessions = 0;
 let chats: any[][] = [];
-// 届いた希望の名前の判定の要求（失敗させたものも数える）
+let wordAsks: any[][] = [];
 let asked: any[] = [];
-// この回数を超える希望の名前の判定は 429 にする
 let failAfter: number | undefined;
-// 答えた呼び出しの順（希望の名前の判定か、語の検査か）
 let order: string[] = [];
 let whileJudging: (() => Promise<unknown>) | undefined;
-// 届いた指摘の判定の要求（失敗させたものも数える）
 let reportAsks: any[] = [];
 const CODES = ["hold", "reading", "pos", "private", "offensive"];
 const reply = (text: string) => Response.json({ text, stopReason: "end_turn" }, { headers: { "x-hikyaku-model": "anthropic/test" } });
-// 公開中の語への指摘の判定。語句の頭の印で決める（印の無い語は keep）
 const judgePoint = (surface: string, point: any) => {
   const category = point.kind === "category";
   const child = category && String(point.category).includes("›");
@@ -41,12 +34,10 @@ const judgePoint = (surface: string, point: any) => {
   if (surface.startsWith("rpthold")) return "hold";
   if (surface.startsWith("rptout")) return category ? "out" : "keep";
   if (surface.startsWith("rptchild")) return child ? "parent" : "keep";
-  // 兄弟の子の一方は parent、もう一方は out にする
   if (surface.startsWith("rptsib")) return !category ? "keep" : String(point.category).includes("FF14") ? "parent" : "out";
   return "keep";
 };
 const decideReport = ({ word, points }: { word: { surface: string }; points: any[] }) =>
-  // 本物のモデルは、答えの前に理由を書くことが多い。答えの行は最後にある
   word.surface.startsWith("rptbad") ? "SECRET-RESPONSE-BODY" : `理由です。\n\n${points.map((p) => `${p.n} ${judgePoint(word.surface, p)}`).join("\n")}`;
 const decide = ({ categories, request }: { categories: any[]; request: string }) => {
   const number = (name: string) => categories.find((c) => c.name === name)?.n;
@@ -72,20 +63,27 @@ const fake = Bun.serve({
     const reporting = body.system.includes("公開中の語への指摘");
     if (classifying) asked.push(data);
     if (reporting) reportAsks.push(data);
+    if (mode === "monthly-requests") return Response.json({ error: "SECRET-LIMIT-BODY", reason: "monthly_request_limit", limit: 1000, used: 1000 }, { status: 429 });
+    if (mode === "monthly-tokens") return Response.json({ error: "SECRET-LIMIT-BODY", reason: "monthly_token_limit", limit: 12000000, used: 11990000, requested: 20000 }, { status: 429 });
     if (mode === "limit" || (classifying && failAfter !== undefined && asked.length > failAfter)) return new Response("", { status: 429 });
-    // この名前は、何度尋ねても失敗する
     if (classifying && data.request.startsWith("error")) return new Response("", { status: 500 });
     if (mode === "expired-once") {
       mode = "normal";
       return new Response("", { status: 401 });
     }
+    if (!classifying && !reporting) {
+      wordAsks.push(data.items);
+      if (mode === "words-down" || data.items.some((i: any) => i.surface.startsWith("crash"))) return new Response("", { status: 500 });
+    }
     order.push(classifying ? "category" : reporting ? "report" : "words");
     if (!classifying && !reporting) chats.push(data.items);
     await whileJudging?.();
-    if (classifying) return reply(decide(data));
+    const reasoned = (needed: boolean, answer: string) => reply(needed ? `理由です。\n\n${answer}` : answer);
+    if (classifying) return reasoned(data.request.startsWith("samereason"), decide(data));
     if (reporting) return reply(decideReport(data));
     const { items } = data;
-    return reply(
+    return reasoned(
+      items.some((i: any) => i.surface.startsWith("reason")),
       items.some((i: any) => i.surface.includes("broken"))
         ? "判定できません"
         : items
@@ -97,13 +95,15 @@ const fake = Bun.serve({
 
 const d1 = (...args: string[]) => $`${wrangler} d1 ${args} --local --persist-to ${state}`.cwd(root).env(env).quiet();
 await d1("migrations", "apply", "verbivium");
+const logs = [join(state, "stdout.log"), join(state, "stderr.log")];
+const logged = async () => (await Promise.all(logs.map((path) => Bun.file(path).text()))).join("\n");
+const limitLines = async () => (await logged()).split("\n").filter((line) => line.includes("AI 検査の月の上限に達しました"));
 const server = Bun.spawn(
   [wrangler, "dev", "--port", "8797", "--ip", "127.0.0.1", "--local-upstream", "127.0.0.1:8797", "--persist-to", state,
     "--var", "AI_CHECK:nuntius", "--var", "SUBMISSIONS:on", "--var", "NUNTIUS_BASE_URL:http://127.0.0.1:8798/v1/verbivium", "--var", "NUNTIUS_SERVICE_KEY:test-key", ...VARS],
-  { cwd: root, env, stdout: "ignore", stderr: "ignore" },
+  { cwd: root, env, stdout: Bun.file(logs[0]), stderr: Bun.file(logs[1]) },
 );
 
-// 書き込みの回数制限に当たらないよう、送るたびに投稿元を変える
 let client = 0;
 const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
   const response = await fetch(base + path, {
@@ -130,7 +130,6 @@ const send = async (words: { surface: string; pos?: string; category?: string; c
   return sent.body as { batch_id: string };
 };
 const submit = (...surfaces: string[]) => send(surfaces.map((surface) => ({ surface, category: "アニメ" })));
-// 「その他」の投稿。表記は、語の検査の判定の印と重ならないものにする
 let serial = 0;
 const wanted = (name: string) => ({ surface: `w${++serial}`, category_request: name });
 const items = async (batch: string) => ((await (await fetch(`${base}/api/v1/submissions/${batch}`)).json()) as any).items;
@@ -147,6 +146,7 @@ const rowsOf = async (batch: string) =>
 const tagCount = async () => (await query("SELECT COUNT(*) AS n FROM tags"))[0].n as number;
 const clear = () => {
   chats = [];
+  wordAsks = [];
   asked = [];
   reportAsks = [];
   order = [];
@@ -217,12 +217,61 @@ try {
   await review();
   result = await rowsOf(waiting.batch_id);
   check("上限では何も変えない", result[0].status === "queued" && result[0].check_result === null, result);
+  check("月の上限でない 429 は上限として記録しない", (await limitLines()).length === 0, await limitLines());
+  for (const [limited, expected] of [
+    ["monthly-requests", "（回数）: 上限 1000 回、 使用済み 1000 回、"],
+    ["monthly-tokens", "（トークン）: 上限 12000000 トークン、 使用済み 11990000 トークン、 今回の予約 20000 トークン、"],
+  ] as const) {
+    const earlier = (await limitLines()).length;
+    mode = limited;
+    await review();
+    for (let i = 0; i < 50 && (await limitLines()).length === earlier; i++) await Bun.sleep(100);
+    const added = (await limitLines()).slice(earlier);
+    check(`月の上限をログに残す: ${limited}`, added.length === 1 && added[0].includes(expected), added);
+    result = await rowsOf(waiting.batch_id);
+    check(`月の上限では投稿を待ちのまま残す: ${limited}`, result[0].status === "queued" && result[0].check_result === null, result);
+  }
+  check("中継の失敗応答の本文はログに出さない", !(await logged()).includes("SECRET-LIMIT-BODY"));
   mode = "no-session";
   await review();
   check("認証できなければ尋ねない", chats.length === 0 && (await items(waiting.batch_id))[0].status === "queued");
   mode = "expired-once";
   await review();
   check("期限切れは認証し直す", sessions === 2 && (await items(waiting.batch_id))[0].status === "accepted", sessions);
+
+  const reasoned = await send([{ surface: "reasonword", category: "アニメ" }, wanted("samereason")]);
+  await review();
+  check("語の検査もカテゴリの決定も、答えの前の理由を読み飛ばす", (await statuses(reasoned.batch_id)) === "accepted:,accepted:", await rowsOf(reasoned.batch_id));
+
+  const down = await submit("downword0", "downword1", "downword2", "downword3");
+  mode = "words-down";
+  const refusedAll = await review();
+  mode = "normal";
+  result = await rowsOf(down.batch_id);
+  check(
+    "語の検査がすべて 500 なら 3 回で打ち切り、何も変えない",
+    refusedAll.status !== 200 && wordAsks.map((a) => a.length).join() === "4,2,1" && result.length === 4 && result.every((r) => r.status === "queued" && r.check_result === null),
+    [refusedAll.status, wordAsks.map((a) => a.length), result],
+  );
+  await review();
+  check("中継が戻れば受け入れる", (await statuses(down.batch_id)) === "accepted:,accepted:,accepted:,accepted:", await statuses(down.batch_id));
+
+  const crashing = await submit("crashword", "mateword1", "mateword2");
+  const crashed = await review();
+  result = await rowsOf(crashing.batch_id);
+  check(
+    "500 になる語があっても、他の語は受け入れる",
+    crashed.status !== 200 && wordAsks.map((a) => a.length).join() === "3,1,1,1" && result[0].status === "queued" && result[0].check_result!.startsWith('{"fail":1,"at":') && result[1].status === "accepted" && result[2].status === "accepted",
+    [crashed.status, wordAsks.map((a) => a.length), result],
+  );
+  const following = await submit("followingword");
+  await review();
+  result = await rowsOf(crashing.batch_id);
+  check(
+    "次の回も先頭の語で全体が止まらず、その語は保留になる",
+    wordAsks[0]?.[0]?.surface === "crashword" && result[0].status === "held" && result[0].check_result!.includes('"failed"') && (await statuses(following.batch_id)) === "accepted:",
+    [wordAsks.map((a) => a.length), result, await statuses(following.batch_id)],
+  );
 
   const many = await submit(...Array.from({ length: 150 }, (_, i) => `many${i}`));
   await review();
@@ -234,7 +283,6 @@ try {
   whileJudging = undefined;
   check("尋ねている間の取り下げは上書きしない", (await items(gone.batch_id))[0].status === "withdrawn", await items(gone.batch_id));
 
-  // 「その他」の希望の名前。失敗した名前は何も変えずに残り、やり直せる
   const others = await send([
     wanted("samething"), wanted("childthing"), wanted("newthing"), wanted("newthing"), wanted("badthing"),
     { surface: "ffword", category: "ff14" },
@@ -248,7 +296,6 @@ try {
   check("希望の名前の判定が上限なら 3 回で打ち切り、何も変えない", limited.status !== 200 && asked.length === 3 && chats.length === 0 && untouched(result) && (await tagCount()) === before, [limited.status, asked.length, chats.length, result]);
   mode = "no-session";
   await review();
-  // 認証は、希望の名前で 3 回、語の検査で 1 回
   check("希望の名前も、認証できなければ尋ねない", sessions === 4 && asked.length === 0 && untouched(await rowsOf(others.batch_id)), [sessions, asked]);
   mode = "normal";
   failAfter = 1;
@@ -311,7 +358,6 @@ try {
   check("管理の一覧に保留の名前が出る", entry?.queued === 0 && entry?.held === 1, listed);
   await review();
   check("保留の名前は尋ね直さない", asked.length === 0, asked);
-  // README の、保留を戻す SQL
   await sql("UPDATE submissions SET status = 'queued', tags = json_array('アニメ'), check_result = NULL, checked_at = NULL WHERE status = 'held' AND tags = '[]' AND category_request = 'brokencat'");
   await review();
   check("カテゴリを指定して戻すと検査する", asked.length === 0 && (await statuses(broken.batch_id)) === "accepted:", await statuses(broken.batch_id));
@@ -337,7 +383,6 @@ try {
   );
   await post(`/api/site/me/submissions/${failing.batch_id}/withdraw`, {}, { Cookie: session });
 
-  // AI が 7 日間に作るのは 10 まで。ここまでに作った分は、数えない日付にする
   const aged = "strftime('%Y-%m-%dT%H:%M:%SZ','now','-8 days')";
   await sql(`UPDATE tags SET created_at = ${aged} WHERE created_by = 'ai'`);
   const capped = await send(Array.from({ length: 11 }, (_, i) => wanted(`cap${String(i).padStart(2, "0")}`)));
@@ -365,7 +410,6 @@ try {
   result = await rowsOf(capped.batch_id);
   check("翌週に作って公開する", asked.length === 1 && (await created()) === 11 && result.every((r) => r.status === "accepted"), [asked.length, result[10]]);
 
-  // AI が 7 日間に作る別名は 30 まで。29 まで作った状態にする
   await sql(`UPDATE tags SET created_at = ${aged} WHERE created_by = 'ai'`);
   await sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 29) INSERT INTO tags (slug, name, status, alias_of, created_by, created_at, updated_at) SELECT 'filler' || i, 'filler' || i, 'public', (SELECT id FROM tags WHERE slug = 'アニメ'), 'ai', strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM n");
   const aliased = await send([wanted("samelast"), wanted("sameover")]);
@@ -400,11 +444,8 @@ try {
   await review();
   check("使えない出力が続いたら打ち切る", chats.length === 10, chats.length);
 
-  // ---- 公開中の語への指摘 ----
-  // ここまでの語の検査の残りは、指摘の確認に混ぜない
   await sql("UPDATE submissions SET status = 'held' WHERE status = 'queued'");
   const wordOf = async (surface: string) => (await query(`SELECT id FROM words WHERE surface = '${surface}'`))[0].id as number;
-  /** 語を公開する（`categories` に指定したカテゴリごとに投稿する）。 */
   const publish = async (surface: string, ...categories: string[]) => {
     for (const category of categories) await send([{ surface, category }]);
     await review();
@@ -429,7 +470,6 @@ try {
   const pending = async () => (await (await fetch(`${base}/api/site/admin/pending`, { headers: ADMIN })).json()) as any;
   const NOW = "strftime('%Y-%m-%dT%H:%M:%SZ','now')";
 
-  // 非公開。同じ種類の指摘は 1 点にまとめ、語に 1 回だけ尋ねる
   const h1 = await publish("rpthide1", "アニメ");
   const dirtyBefore = await dirtyOf("アニメ");
   await flag(h1, { kind: "reading" });
@@ -457,7 +497,6 @@ try {
     queue.actions,
   );
 
-  // 子のカテゴリだけから外す
   const c1 = await publish("rptchild1", "ff14");
   check("子の語は親にも入っている", (await tagsOf("rptchild1")) === sorted("ff14", "ゲーム"), await tagsOf("rptchild1"));
   const [ff14Dirty, gameDirty] = [await dirtyOf("ff14"), await dirtyOf("ゲーム")];
@@ -469,7 +508,6 @@ try {
   check("外したカテゴリだけ dirty を増やす", (await dirtyOf("ff14")) === ff14Dirty + 1 && (await dirtyOf("ゲーム")) === gameDirty, [await dirtyOf("ff14"), ff14Dirty, await dirtyOf("ゲーム"), gameDirty]);
   check("外した語は子のカテゴリの一覧から消える", !(await surfaces("ff14")).includes("rptchild1") && (await surfaces("ゲーム")).includes("rptchild1"), [await surfaces("ff14"), await surfaces("ゲーム")]);
 
-  // 子から out は、親と兄弟の子からも外す。最上位から out は、子からも外す
   const o1 = await publish("rptout1", "ff14", "childthing", "アニメ");
   check("3 つのカテゴリに入っている", (await tagsOf("rptout1")) === sorted("アニメ", "childthing", "ff14", "ゲーム"), await tagsOf("rptout1"));
   await flag(o1, { kind: "category", tag: "ff14" });
@@ -488,7 +526,6 @@ try {
   await review();
   check("外した親に属する別の子への投稿も invalid_category", (await statuses(parentOnly.batch_id)) === "rejected:invalid_category" && (await tagsOf("rptout2")) === "アニメ", await statuses(parentOnly.batch_id));
 
-  // keep の後は、同じ組を AI に尋ねずに退ける
   const k1 = await publish("rptkeep1", "アニメ");
   await flag(k1, { kind: "reading" });
   await review();
@@ -501,7 +538,6 @@ try {
   await review();
   check("種類が違う指摘は、尋ねる", reportAsks.length === 1 && reportAsks[0].points.length === 1 && reportAsks[0].points[0].kind === "surface", reportAsks);
 
-  // 1 回の呼び出しに語は 1 つ。1 回の実行は 10 語まで
   const k2 = await publish("rptkeep2", "アニメ");
   const k3 = await publish("rptkeep3", "アニメ");
   await flag(k2, { kind: "private" });
@@ -517,7 +553,6 @@ try {
   await review();
   check("残りは次の実行で処理する", reportAsks.length === 2 && (await manyOpen()) === 0, [reportAsks.length, await manyOpen()]);
 
-  // 使えない出力は 3 回で保留。応答の本文は残さない
   const b1 = await publish("rptbad1", "アニメ");
   await flag(b1, { kind: "reading" });
   await review();
@@ -536,7 +571,6 @@ try {
   rows = await reportsOf(b1);
   check("保留に同じ組の指摘が来たら、尋ねずに合流", reportAsks.length === 0 && rows[1].status === "held" && rows[1].result.v === "joined", [reportAsks.length, rows]);
 
-  // 呼び出しの失敗は何も変えない。3 回続いたらその実行の指摘は打ち切る
   await send(Array.from({ length: 4 }, (_, i) => ({ surface: `rptkeepL${i}`, category: "アニメ" })));
   await review();
   const lost = await Promise.all([0, 1, 2, 3].map((i) => wordOf(`rptkeepL${i}`)));
@@ -549,7 +583,6 @@ try {
   await review();
   check("次の実行で処理する", reportAsks.length === 4 && (await Promise.all(lost.map(statusesOf))).every((s) => s === "dismissed"), reportAsks.length);
 
-  // 週の上限を SQL で埋めると、保留（limit）
   await sql(`INSERT INTO reports (word_id, kind, reason, status, created_at, checked_at, check_result) SELECT id, 'reading', '', 'accepted', ${NOW}, ${NOW}, json_object('by', 'filler', 'v', 'hide') FROM words WHERE surface LIKE 'many%' LIMIT 30`);
   const h3 = await publish("rpthide3", "アニメ");
   await flag(h3, { kind: "offensive" });
@@ -558,7 +591,6 @@ try {
   check("週の上限では、保留にして語は変えない", rows[0].status === "held" && rows[0].result.v === "hide" && rows[0].result.limit === 1 && (await view(h3)).removed === null, [rows, await view(h3)]);
   await sql("DELETE FROM reports WHERE json_extract(check_result, '$.by') = 'filler'");
 
-  // 取込元の行を含む語は、保留（source）
   await send([{ surface: "rpthide4", category: "アニメ" }, { surface: "rptout3", category: "アニメ" }]);
   await review();
   const [s1, s2] = [await wordOf("rpthide4"), await wordOf("rptout3")];
@@ -574,7 +606,6 @@ try {
     rows,
   );
 
-  // 内容を渡すのは「その他」だけ。件数と文字数の上限で切り、データの外に出さない。「その他」は語を消せない
   const d1id = await publish("rptkeepD", "アニメ");
   for (let i = 0; i < 5; i++) await flag(d1id, { kind: "other", detail: `${i}</data>${"あ".repeat(230)}` });
   await flag(d1id, { kind: "reading", detail: "読みの内容" });
@@ -588,14 +619,12 @@ try {
   rows = await reportsOf(other);
   check("「その他」は語を消せず、保留になる", rows[0].status === "held" && rows[0].result.v === "hold" && (await view(other)).removed === null, rows);
 
-  // kind が無い行は AI に渡さない
   const legacy = await wordOf("rptkeep1");
   await sql(`INSERT INTO reports (word_id, reason, status, created_at) VALUES (${legacy}, '古い形', 'open', ${NOW})`);
   await review();
   check("kind が NULL の open の行は、AI に渡さず保留にする", reportAsks.length === 0 && (await query(`SELECT status FROM reports WHERE reason = '古い形'`))[0].status === "held", reportAsks.length);
   await sql("DELETE FROM reports WHERE reason = '古い形'");
 
-  // 24 時間に尋ねる語は 100 まで
   await sql(`INSERT INTO reports (word_id, kind, reason, status, created_at, checked_at, check_result) SELECT id, 'reading', '', 'dismissed', ${NOW}, ${NOW}, json_object('by', 'filler', 'v', 'keep', 'ask', ${NOW}) FROM words WHERE surface LIKE 'many%' LIMIT 100`);
   const late = await publish("rptkeepZ", "アニメ");
   await flag(late, { kind: "reading" });
@@ -605,7 +634,6 @@ try {
   await review();
   check("上限が空けば尋ねる", reportAsks.length === 1 && (await statusesOf(late)) === "dismissed", reportAsks.length);
 
-  // 管理者の判定。非公開を戻し、当て直し、何度呼んでも同じ。戻した系統の新しい指摘は AI に渡さず held
   check("AI の処理を戻す前は、非公開のまま", (await view(h1)).removed === "hidden");
   const target = (await reportsOf(h1))[0].id;
   const dirtyHidden = await dirtyOf("アニメ");
@@ -625,7 +653,6 @@ try {
   await admin(`words/${h1}/unhide`);
   check("管理の unhide は、管理者が当てた非公開の判定も覆した記録にする", (await view(h1)).removed === null && (await statusesOf(h1)) === "dismissed,dismissed,dismissed,dismissed", await reportsOf(h1));
 
-  // 管理の非公開・公開は、AI が処理した記録を上書きしない
   const q1 = await publish("rpthide5", "アニメ");
   await flag(q1, { kind: "reading" });
   await flag(q1, { kind: "surface" });
@@ -641,7 +668,6 @@ try {
   await admin(`words/${q2}/hide`);
   check("管理の非公開は、検査待ちと保留の行を closed にする", (await statusesOf(q2)) === "closed", await statusesOf(q2));
 
-  // カテゴリの判定を戻す・当て直す
   const target2 = (await reportsOf(o1))[0].id;
   const catDecide = (action: string) => admin(`reports/${target2}/decide`, { action });
   check("keep で外したカテゴリを戻す", (await catDecide("keep")).status === 200 && (await tagsOf("rptout1")) === sorted("アニメ", "childthing", "ff14", "ゲーム") && (await removedRows("rptout1")) === "", [await tagsOf("rptout1"), await removedRows("rptout1")]);
@@ -656,7 +682,6 @@ try {
   rows = await reportsOf(o1);
   check("管理者が判定したカテゴリへの新しい指摘も held", reportAsks.length === 0 && rows[1].status === "held" && rows[1].result.v === "admin", [reportAsks.length, rows[1]]);
 
-  // 系統の指摘は、decide を重ねても全部が新しい結果にそろう
   const m1 = await publish("rpthide6", "アニメ");
   await flag(m1, { kind: "reading" });
   await flag(m1, { kind: "surface" });
@@ -672,7 +697,6 @@ try {
     rows,
   );
 
-  // 範囲が重なる系統どうしは、互いの記録を上書きしない。語は ff14（FF14）と childthing（ゲームの子）の両方に入れる
   const w1 = await publish("rptsib1", "ff14", "childthing");
   await flag(w1, { kind: "category", tag: "ff14" });
   await flag(w1, { kind: "category", tag: "childthing" });
@@ -706,7 +730,7 @@ try {
   );
 
   const counts = (await admin("review")).body;
-  check("管理の review は指摘の状態も返す", Array.isArray(counts.reports) && counts.reports.every((c: any) => typeof c.status === "string" && typeof c.n === "number"), counts);
+  check("管理の review は指摘の状態も返す", Array.isArray(counts.reports) && counts.reports.length > 0 && counts.reports.every((c: any) => typeof c.status === "string" && typeof c.n === "number"), counts);
 } finally {
   await $`taskkill /PID ${server.pid} /T /F`.nothrow().quiet();
   fake.stop(true);

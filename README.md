@@ -103,10 +103,10 @@ cargo run --release -p verbivium-import -- dmime data/dmime/dmime-manifest.json 
 node_modules/.bin/wrangler.exe d1 execute verbivium --local --file data/dmime/import.sql
 ```
 
-本番には、先に移行（`migrations/0003_dmime.sql`）と配信を済ませる（下の「本番への反映」）。古い Worker は `gpl` の語を版に入れない。取込の前に「医学」カテゴリを確かめる。行が無いか、`status` が `public` で `alias_of` が空ならよい（それ以外は、取り込んでも公開されない）。取込先は最上位のカテゴリに限る（取込は親のカテゴリに語を足さない）。
+本番には、先に移行（`migrations/0003_dmime.sql`）と配信を済ませる（下の「本番への反映」）。古い Worker は `gpl` の語を版に入れない。取込の前に「医学」カテゴリを確かめる。行が無いか、`status` が `public` で `alias_of` と `parent_id` が空ならよい（それ以外は、取り込んでも公開されない）。取込先は最上位のカテゴリに限る（取込は親のカテゴリに語を足さない）。
 
 ```powershell
-node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "SELECT slug, status, alias_of FROM tags WHERE slug = '医学'"
+node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "SELECT slug, status, alias_of, parent_id FROM tags WHERE slug = '医学'"
 ```
 
 ```powershell
@@ -204,5 +204,6 @@ bun run build && node_modules/.bin/wrangler.exe d1 migrations apply verbivium --
 
 同じ意味のカテゴリは、管理 API `POST /api/site/admin/tags/{slug}/alias`（本文 `{"to": "<slug>"}`、`Authorization: Bearer <ADMIN_TOKEN>`、`Content-Type: application/json`）で別名にする。元のカテゴリの行は残る。子のあるカテゴリと、親の違うカテゴリどうしは統合できない。条件と戻し方は [設計](docs/design/accounts-and-moderation.md)。
 
-- AI チェックは Nuntius で行う（`AI_CHECK=nuntius`）。本番で `accept`（全部受け入れる手元用）にしない。Nuntius 側の登録は `scripts/register-nuntius.sql`、鍵は secret の `NUNTIUS_SERVICE_KEY`（正本は `secrets.json` の `verbivium.nuntius_service_key`）
+- AI チェックは Nuntius で行う（`AI_CHECK=nuntius`）。本番で `accept`（全部受け入れる手元用）にしない。Nuntius 側の登録は `scripts/register-nuntius.sql`（Nuntius のリポジトリで `wrangler d1 execute hikyaku --remote --file=<絶対パス>`）、鍵は secret の `NUNTIUS_SERVICE_KEY`（正本は `secrets.json` の `verbivium.nuntius_service_key`）
+- 月の上限に達すると AI 検査は翌月 1 日 0 時（UTC）まで止まる。Cloudflare の Workers Logs で「AI 検査の月の上限」を検索すると分かる
 - 利用規約とプライバシーポリシー（`web/src/legal.ts`）の文面は、法的な確認を受けていない。投稿の条件を変えたら `TERMS_VERSION` も直す

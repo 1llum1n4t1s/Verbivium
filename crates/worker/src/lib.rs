@@ -1,5 +1,3 @@
-//! Verbivium の API と定期実行。
-
 use worker::{Context, Env, Method, Request, Response, ScheduleContext, ScheduledEvent, event};
 
 mod auth;
@@ -55,14 +53,11 @@ async fn public_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Respon
     }
 }
 
-/// 投稿を受け付けるか。検査の仕組みが無いうちは閉じておく。
 fn submissions_open(env: &Env) -> bool {
     env.var("SUBMISSIONS").is_ok_and(|v| v.to_string() == "on")
 }
 
-/// 自サイトの画面と管理用。互換は約束しない。
 async fn site_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response> {
-    // 失敗を自分で画面の遷移にするので、他より先に分ける
     if path == ["auth", "google", "callback"] && req.method() == Method::Get {
         return auth::callback(&req, env).await;
     }
@@ -134,13 +129,11 @@ async fn limited_sitemap(req: &Request, env: &Env) -> Result<Response> {
     sitemap::sitemap(env).await
 }
 
-/// 配布ファイルを Worker 経由で返すか。`FILES_BASE_URL` が自サイトのパスのときだけ。
 fn serves_files(env: &Env) -> bool {
     env.var("FILES_BASE_URL")
         .is_ok_and(|v| v.to_string().starts_with('/'))
 }
 
-/// 手元の確認用。本番の配布ファイルは R2 のカスタムドメインから直接配る。
 async fn file(env: &Env, path: &[&str]) -> Result<Response> {
     let object = env
         .bucket("FILES")?

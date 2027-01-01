@@ -1,6 +1,3 @@
-//! 医学用語辞書 DMiME（GPL-2.0-only）の `DMiME.tsv` を、取込の SQL にする。
-//! 利用者の投稿と違い、読みに英数字などを許す。
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
@@ -16,13 +13,10 @@ const LICENSE: &str = "GPL-2.0-only";
 #[derive(Debug, Default)]
 pub struct Extracted {
     pub words: BTreeSet<Word>,
-    /// 除いた行の、理由ごとの数。
     pub excluded: BTreeMap<&'static str, usize>,
     pub duplicates: usize,
 }
 
-/// 全角の英数字と記号は半角に、カタカナはひらがなにする。使えない字があれば `None`。
-/// 使える記号は、版 1.2 の読みにあるものだけ。
 fn reading(raw: &str) -> Option<String> {
     let narrow: String = raw
         .trim()
@@ -58,7 +52,6 @@ pub fn extract(tsv: &str) -> Result<Extracted, String> {
             "名詞" | "名詞サ変" => Pos::Noun,
             "固有名詞" => Pos::ProperNoun,
             "短縮よみ" => Pos::ShortReading,
-            // 名詞にすると、逆の働きになる
             "サジェストのみ" => {
                 *extracted.excluded.entry("サジェストのみ").or_default() += 1;
                 continue;
@@ -103,7 +96,6 @@ pub struct Manifest {
     pub source_url: String,
 }
 
-/// 配布元の目録を読み、TSV が目録のとおりのものか確かめる。
 pub fn manifest(json: &str, tsv: &[u8]) -> Result<Manifest, String> {
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("目録を読めません: {e}"))?;
@@ -135,7 +127,6 @@ pub fn manifest(json: &str, tsv: &[u8]) -> Result<Manifest, String> {
     })
 }
 
-/// 著作権、変換した旨と版、ソースの場所、無保証の表示。画面と ZIP の SOURCES.txt に出る。
 fn target(manifest: &Manifest) -> sql::Target {
     let Manifest {
         version,

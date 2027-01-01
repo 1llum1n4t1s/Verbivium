@@ -1,5 +1,3 @@
-// Verbivium を使い捨てのローカル D1・R2 と架空の秘密値で起動し、操作する。
-// 使い方（リポジトリ直下で）: node .claude/skills/run-verbivium/driver.mjs [smoke | e2e | serve]
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -7,20 +5,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-// --prebuilt: worker-build を流さず、crates/worker/build の出力をそのまま使う。
 const PREBUILT = process.argv.includes("--prebuilt");
 const [command = "smoke"] = process.argv.slice(2).filter((arg) => arg !== "--prebuilt");
 if (!["smoke", "e2e", "serve"].includes(command)) throw new Error(`不明なコマンド: ${command}`);
 const ROOT = process.cwd();
 const OUT = resolve(process.env.VB_OUT ?? join(tmpdir(), "verbivium-run"));
-// tests/e2e.ts が 8799 を前提にしている。
 const PORT = 8799;
 const BASE = `http://127.0.0.1:${PORT}`;
 const DATA = join(ROOT, "data/jp-post/import-13.sql");
 const WRANGLER = join(ROOT, "node_modules/wrangler/bin/wrangler.js");
 const ENV = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
 
-// 設定と .dev.vars を作業フォルダーに作る。リポジトリの .dev.vars と .wrangler/state は読まない。
 function writeConfig(work) {
 	const path = (relative) => join(ROOT, relative).replaceAll("\\", "/");
 	const toml = readFileSync(join(ROOT, "wrangler.toml"), "utf8")
@@ -32,7 +27,6 @@ function writeConfig(work) {
 		.replace(/^FILES_BASE_URL = .*$/m, `FILES_BASE_URL = "/files"`)
 		.replace(/^AI_CHECK = .*$/m, `AI_CHECK = "accept"`)
 		.replace(/^NUNTIUS_BASE_URL = .*$/m, `NUNTIUS_BASE_URL = "http://127.0.0.1:9"`)
-		// Cloudflare が公開している Turnstile のテスト用の鍵。
 		.replace(/^TURNSTILE_SITE_KEY = .*$/m, `TURNSTILE_SITE_KEY = "1x00000000000000000000AA"`);
 	writeFileSync(join(work, "wrangler.toml"), PREBUILT ? toml.replace(/^\[build\][^[]*/m, "") : toml);
 	writeFileSync(
@@ -51,7 +45,6 @@ async function waitFor(label, check, timeout = 60_000) {
 	throw new Error(`時間切れ: ${label}`);
 }
 
-// 起動した PID とその子だけを止める。
 function killTree(child) {
 	if (!child?.pid || child.exitCode !== null) return;
 	try {
@@ -71,11 +64,9 @@ async function startServer(work, state, log) {
 	wrangler(["d1", "execute", "verbivium", "--local", "--file", DATA, ...config]);
 	const fd = openSync(log, "w");
 	const args = [WRANGLER, "dev", "--local", "--ip", "127.0.0.1", "--port", String(PORT), "--local-upstream", `127.0.0.1:${PORT}`, "--inspector-port", "0", ...config];
-	// ログイン先は tests/fake-google.ts（e2e の中で立つ）。
 	for (const value of ["GOOGLE_CLIENT_ID:test-client", "GOOGLE_CLIENT_SECRET:test-secret", "AUTH_TEST_BASE:http://127.0.0.1:8796"]) args.push("--var", value);
 	const server = spawn(process.execPath, args, { cwd: ROOT, env: ENV, stdio: ["ignore", fd, fd], detached: process.platform !== "win32" });
 	try {
-		// 初回は worker-build（Rust のビルド）が走る。
 		await waitFor(
 			"開発サーバー",
 			async () => {
@@ -106,7 +97,6 @@ function findChrome() {
 
 async function startChrome(profile) {
 	mkdirSync(profile, { recursive: true });
-	// Windows アカウントのロックを避けるため、起動前に必ず書く。
 	writeFileSync(
 		join(profile, "Local State"),
 		JSON.stringify({ password_manager: { os_password_blank: false, os_password_last_changed: "9223372036854775000" } }),
@@ -197,7 +187,6 @@ async function main() {
 		} else if (command === "e2e") {
 			execFileSync("bun", ["--no-env-file", "tests/e2e.ts"], { cwd: ROOT, env: { ...ENV, E2E_STATE: state }, stdio: "inherit" });
 		} else {
-			// 定期実行を呼んで、取り込んだ語の版（配布ファイル）を作る。
 			await fetch(`${BASE}/cdn-cgi/handler/scheduled?cron=${encodeURIComponent("*/5 * * * *")}`);
 			browser = await startChrome(join(work, "profile"));
 			await browser.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });

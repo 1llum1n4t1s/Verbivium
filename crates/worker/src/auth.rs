@@ -1,5 +1,3 @@
-//! Google ログイン（OpenID Connect）とセッション。code・トークン・Cookie の値はログに出さない。
-
 use std::collections::HashMap;
 
 use base64::Engine;
@@ -28,7 +26,6 @@ pub struct User {
 }
 
 impl User {
-    /// 画面が下書きの持ち主を見分けるための値。内部の ID は出さない。
     pub fn key(&self) -> String {
         token_hash(&format!("draft-owner:{}", self.id))
     }
@@ -47,7 +44,6 @@ fn cookie(req: &Request, name: &str) -> Result<Option<String>> {
         .and_then(|header| cookie_value(&header, &name).map(str::to_string)))
 }
 
-/// 認可の画面とトークンの窓口。手元の確認だけ、偽の Google に向けられる。
 fn endpoints(req: &Request, env: &Env) -> Result<(String, String)> {
     let value = env.var("AUTH_TEST_BASE").ok().map(|v| v.to_string());
     Ok(match test_base(local(req)?, value.as_deref()) {
@@ -70,7 +66,6 @@ fn redirect(status: u16, location: &str, cookies: &[String]) -> Result<Response>
     let headers = Headers::new();
     headers.set("Location", location)?;
     headers.set("Cache-Control", "no-store")?;
-    // set では 2 本目が 1 本目を上書きする
     for value in cookies {
         headers.append("Set-Cookie", value)?;
     }
@@ -118,7 +113,6 @@ pub fn start(req: &Request, env: &Env) -> Result<Response> {
     )
 }
 
-/// code をトークンに替えて、利用者 ID を返す。失敗の理由は利用者に区別させない。
 async fn exchange(
     req: &Request,
     env: &Env,
@@ -163,7 +157,6 @@ async fn exchange(
     Ok(claims.and_then(|c| subject(&c, &client_id, nonce, now).map(str::to_string)))
 }
 
-/// 利用者が無ければ作り、新しいセッションの Cookie の値を返す。
 async fn open_session(db: &D1Database, sub: &str, old: Option<String>) -> Result<String> {
     let id = hex(&random_bytes::<16>()?);
     let token = encode(&random_bytes::<32>()?);
@@ -202,7 +195,6 @@ fn delete_session(db: &D1Database, token: &str) -> Result<worker::D1PreparedStat
     )
 }
 
-/// 画面の遷移で開く URL なので、途中の失敗も JSON にせず、戻り先の画面へ返す。
 pub async fn callback(req: &Request, env: &Env) -> Result<Response> {
     let saved = cookie(req, LOGIN).ok().flatten().unwrap_or_default();
     let back = if saved.ends_with(".s") {
@@ -213,7 +205,6 @@ pub async fn callback(req: &Request, env: &Env) -> Result<Response> {
     match complete(req, env, &saved, back).await {
         Ok(done) => Ok(done),
         Err(error) => {
-            // 内部の失敗の内容は、`ApiError` を作るときに記録している
             worker::console_error!("ログインに失敗: {}", error.code);
             redirect(303, &format!("{back}?login=failed"), &[])
         }
@@ -235,7 +226,6 @@ async fn complete(req: &Request, env: &Env, saved: &str, back: &str) -> Result<R
         return redirect(303, &format!("{back}?login=cancelled"), &[]);
     }
     let failed = format!("{back}?login=failed");
-    // state が違うときは Cookie を残す（別のタブで進めている手続きを壊さない）
     if query.get("state").map(String::as_str) != Some(state) {
         return redirect(303, &failed, &[]);
     }
@@ -275,7 +265,6 @@ pub async fn require(req: &Request, db: &D1Database) -> Result<User> {
     current(req, db).await?.ok_or_else(login_required)
 }
 
-/// 中身の無い応答を返し、セッションの Cookie を消す。
 pub fn signed_out(req: &Request) -> Result<Response> {
     let done = response(204, Vec::new(), &[("Cache-Control", "no-store")])?;
     done.headers()

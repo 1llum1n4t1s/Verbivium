@@ -1,5 +1,3 @@
-//! 公開中のカテゴリ（tags の行）の一覧。
-
 use serde::Deserialize;
 use verbivium_core::category::{Alias, Category};
 use worker::D1Database;
@@ -8,7 +6,6 @@ use crate::http::{Result, rows};
 
 pub struct Categories {
     pub list: Vec<Category>,
-    /// `list` と同じ順の tags.id。
     pub ids: Vec<i64>,
 }
 
@@ -21,7 +18,6 @@ pub async fn load(db: &D1Database) -> Result<Categories> {
         alias_of: Option<i64>,
         parent_id: Option<i64>,
     }
-    // 別名は、統合先が公開なら使える
     let found: Vec<Row> = rows(
         db,
         "SELECT t.id, t.slug, t.name, t.alias_of, t.parent_id FROM tags t LEFT JOIN tags c ON c.id = t.alias_of \

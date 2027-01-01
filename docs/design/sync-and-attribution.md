@@ -45,6 +45,7 @@ GET /tags/{slug}/changes?group=open&since=12
              "attribution": "...", "notice": "...", "terms_url": "..."}]
 ```
 
+- `sources` には、その辞書の出典だけを並べます。語の一覧（`/words`）は今そのカテゴリに生きた語の行がある出典、版の応答は消えた行も含めてそのカテゴリに行がある出典です（後で語が消えても、古い版の出典が落ちないようにするため）。当てはまる出典が無ければ、`sources` と `license_ids` は空です。
 - `open` は `["CC0-1.0", "JP-POST"]` のように、含まれる種類をすべて並べます。郵便番号は CC0 ではないので、`open` を「CC0」とだけ書きません。
 - 未実装: ヘッダーにも `Link: <ライセンスの URL>; rel="license"` を付けます。
 - JMdict を取り込むときは（未着手）、`by-sa` の`notice` に次の 3 つを入れます。EDRDG がこれを求めており（[licence](https://www.edrdg.org/edrdg/licence.html)）、データを受け取った側にも同じ条件がかかるためです。Verbivium 自身も月 1 回以上取り込みます。

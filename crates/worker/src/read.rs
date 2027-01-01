@@ -1,5 +1,3 @@
-//! 認証の要らない読み取り API（DESIGN.md 12 章）。
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use verbivium_core::release::{FORMAT_NAMES, Group, license_url};
@@ -11,7 +9,6 @@ use crate::http::{
 };
 use crate::write::TERMS_VERSION;
 
-/// 空の値は、指定が無いのと同じに扱う（画面は最初のページを `cursor=` で読む）。
 fn query(req: &Request, name: &str) -> Result<Option<String>> {
     Ok(req
         .url()?
@@ -39,7 +36,6 @@ fn group(req: &Request) -> Result<Group> {
     }
 }
 
-/// 1 件多く読み、続きがあれば最後の行の鍵を cursor にする。
 fn page<T: Serialize>(mut items: Vec<T>, limit: i64, key: impl Fn(&T) -> String) -> Value {
     let more = items.len() as i64 > limit;
     items.truncate(limit as usize);
@@ -71,10 +67,8 @@ struct TagSummary {
     name: String,
     description: String,
     latest_version: Option<i64>,
-    /// 最新の版の語数。版が無ければ 0。
     word_count: i64,
     updated_at: String,
-    /// このカテゴリの語が一緒に入る、上のカテゴリ。
     #[serde(deserialize_with = "tag_ref")]
     parent: Option<TagRef>,
 }
@@ -85,7 +79,6 @@ struct TagRef {
     name: String,
 }
 
-/// D1 は JSON を文字列で返す。
 fn tag_ref<'de, D: serde::Deserializer<'de>>(
     value: D,
 ) -> std::result::Result<Option<TagRef>, D::Error> {
@@ -104,13 +97,10 @@ fn search_query(req: &Request) -> Result<String> {
     Ok(search)
 }
 
-/// 公開中のタグで、`?2`（検索語の形の JSON 配列）のどれかを名前か slug に含むもの。
-/// 統合した別名で当たれば、統合先を返す。
 const TAG_MATCH: &str = "status = 'public' AND alias_of IS NULL AND (?2 = '[]' \
 OR EXISTS (SELECT 1 FROM json_each(?2) f WHERE instr(t.slug, f.value) > 0 OR instr(lower(t.name), f.value) > 0) \
 OR t.id IN (SELECT a.alias_of FROM tags a, json_each(?2) f WHERE a.alias_of IS NOT NULL AND (instr(a.slug, f.value) > 0 OR instr(lower(a.name), f.value) > 0)))";
 
-/// `sort=words` の続きの位置。slug に `:` は入らないので、sort 無しの cursor とは取り違えない。
 fn words_cursor(cursor: &str) -> Result<(i64, String)> {
     let decoded = decode_cursor(cursor)?;
     decoded
@@ -170,7 +160,6 @@ enum Found {
 async fn find_tag(db: &D1Database, slug: &str) -> Result<Found> {
     let tag: TagRow = row(
         db,
-        // 承認前のまま統合した別名も、統合先が公開なら転送する
         "SELECT t.id AS id, c.slug AS canonical FROM tags t LEFT JOIN tags c ON c.id = t.alias_of WHERE t.slug = ?1 AND (t.status = 'public' OR c.status = 'public')",
         &[text(slug)],
     )
@@ -192,9 +181,7 @@ fn moved(req: &Request, canonical: &str) -> Result<Response> {
         .map_err(|()| ApiError::not_found())?
         .clear()
         .push(canonical);
-    // 文字列で置き換えると、`%xx` を小文字で送った要求が自分へ転送される。区切りの位置で置き換える
     let mut segments: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
-    // ["api", "v1", "tags", slug, ..]
     *segments.get_mut(3).ok_or_else(ApiError::not_found)? = &to.path()[1..];
     let mut location = format!("/{}", segments.join("/"));
     if let Some(query) = url.query() {
@@ -290,11 +277,21 @@ fn as_string<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<
 
 const SOURCE_COLUMNS: &str = "id, name, url, license_id, attribution, notice, terms_url";
 
-async fn sources_of_group(db: &D1Database, group: Group) -> Result<Vec<SourceInfo>> {
+const SOURCES_WITH_LIVE_WORDS: &str = "EXISTS (SELECT 1 FROM word_tags wt JOIN word_sources ws ON ws.word_id = wt.word_id AND ws.source_id = wt.source_id AND ws.removed_at IS NULL WHERE wt.tag_id = ?1 AND wt.source_id = sources.id AND wt.removed_at IS NULL)";
+
+const SOURCES_EVER_IN_TAG: &str =
+    "EXISTS (SELECT 1 FROM word_tags wt WHERE wt.tag_id = ?1 AND wt.source_id = sources.id)";
+
+async fn sources_of_group(
+    db: &D1Database,
+    group: Group,
+    tag: i64,
+    in_tag: &str,
+) -> Result<Vec<SourceInfo>> {
     let all: Vec<SourceInfo> = rows(
         db,
-        &format!("SELECT {SOURCE_COLUMNS} FROM sources ORDER BY id"),
-        &[],
+        &format!("SELECT {SOURCE_COLUMNS} FROM sources WHERE {in_tag} ORDER BY id"),
+        &[number(tag)],
     )
     .await?;
     Ok(all
@@ -377,7 +374,7 @@ async fn release(
         &[number(id), number(version), text(group.as_str())],
     )
     .await?;
-    let sources = sources_of_group(db, group).await?;
+    let sources = sources_of_group(db, group, id, SOURCES_EVER_IN_TAG).await?;
     let base = files_base(req, env)?;
     let word_count: i64 = files
         .iter()
@@ -414,10 +411,8 @@ struct WordItem {
     pos: String,
 }
 
-/// 語を、含む出典のうち最も優先するまとまりに入れる。
 const GROUP_RANK: &str = "CASE s.license_id WHEN 'CC0-1.0' THEN 0 WHEN 'JP-POST' THEN 0 WHEN 'CC-BY-SA-4.0' THEN 1 WHEN 'ODbL-1.0' THEN 2 WHEN 'GPL-2.0-only' THEN 3 END";
 
-/// 番号で飛ぶときの、前にある語の数。
 fn offset(req: &Request) -> Result<i64> {
     let Some(value) = query(req, "offset")? else {
         return Ok(0);
@@ -443,7 +438,6 @@ async fn words(req: &Request, db: &D1Database, id: i64) -> Result<Response> {
     };
     let skip = offset(req)?;
     let [reading, surface, narrow] = word_search_forms(&search_query(req)?);
-    // CROSS JOIN は結合の順を固定する。語で絞ってから、出典を読む
     let items: Vec<WordItem> = rows(
         db,
         &format!(
@@ -467,7 +461,7 @@ async fn words(req: &Request, db: &D1Database, id: i64) -> Result<Response> {
         ],
     )
     .await?;
-    let sources = sources_of_group(db, group).await?;
+    let sources = sources_of_group(db, group, id, SOURCES_WITH_LIVE_WORDS).await?;
     let mut value = page(items, limit, |word| word.id.clone());
     value["license"] = license(group, &sources);
     value["sources"] = json!(sources);
@@ -504,7 +498,6 @@ pub async fn word(req: &Request, db: &D1Database, id: &str) -> Result<Response> 
     .await?;
     let tags: Vec<Slug> = rows(
         db,
-        // 統合した別名の行は残っているが、タグとしては統合先だけを示す
         "SELECT DISTINCT t.slug FROM word_tags wt JOIN tags t ON t.id = wt.tag_id WHERE wt.word_id = ?1 AND wt.removed_at IS NULL AND t.status = 'public' AND t.alias_of IS NULL ORDER BY t.slug",
         &[number(id)],
     )
@@ -516,11 +509,9 @@ pub async fn word(req: &Request, db: &D1Database, id: &str) -> Result<Response> 
     } else {
         None
     };
-    // 承認前のタグにしか無い語は、まだ公開していない
     if removed.is_none() && tags.is_empty() {
         return Err(ApiError::not_found());
     }
-    // 非公開の語は内容を返さない
     let value = match removed {
         Some(reason) => json!({"id": id.to_string(), "removed": reason}),
         None => json!({
@@ -550,7 +541,6 @@ pub async fn sources(req: &Request, db: &D1Database, id: Option<&str>) -> Result
     }
 }
 
-/// `/tags/{slug}` 以下。
 pub async fn tag(
     req: &Request,
     env: &Env,
@@ -559,7 +549,6 @@ pub async fn tag(
     rest: &[&str],
 ) -> Result<Response> {
     let id = match find_tag(db, slug).await? {
-        // 版の番号を指定した URL は、統合した後も同じ版とファイルを返す
         Found::Moved { id, canonical } => match rest {
             ["releases", version, ..] if version.parse::<i64>().is_ok() => id,
             _ => return moved(req, &canonical),

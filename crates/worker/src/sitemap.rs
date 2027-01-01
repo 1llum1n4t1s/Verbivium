@@ -1,5 +1,3 @@
-//! 公開中のタグから sitemap.xml を作る。タグは後から増えるので、静的なファイルにしない。
-
 use serde::Deserialize;
 use worker::{Env, Response};
 
@@ -13,7 +11,6 @@ struct Tag {
     updated_at: String,
 }
 
-/// パスの 1 区切りに使える形にする。XML の特別な文字もここで無くなる。
 fn encode(segment: &str) -> String {
     segment
         .bytes()
@@ -28,7 +25,6 @@ fn encode(segment: &str) -> String {
 
 pub async fn sitemap(env: &Env) -> Result<Response> {
     let db = env.d1("DB")?;
-    // 配布ファイルのあるタグだけを載せる
     let tags: Vec<Tag> = rows(
         &db,
         "SELECT slug, updated_at FROM tags t WHERE status = 'public' AND alias_of IS NULL AND EXISTS (SELECT 1 FROM tag_releases r WHERE r.tag_id = t.id) ORDER BY id LIMIT 49000",

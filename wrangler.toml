@@ -14,7 +14,6 @@ directory = "web/dist"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/files/*", "/sitemap.xml"]
 
-# 本番の D1
 [[d1_databases]]
 binding = "DB"
 database_name = "verbivium"
@@ -41,13 +40,10 @@ crons = ["*/5 * * * *", "*/15 * * * *", "0 0 * * MON"]
 [vars]
 FILES_BASE_URL = "https://files.verbivium.com"
 TURNSTILE_SITE_KEY = "0x4AAAAAAGzftKdBRMpK6cQk"
-# 投稿の検査（月曜を区切りに週 1 回）。"nuntius" は AI で判定する（鍵は secret の NUNTIUS_SERVICE_KEY）。"accept" は手元の確認用
 AI_CHECK = "nuntius"
 NUNTIUS_BASE_URL = "https://nuntius.kagayoi.com/v1/verbivium"
-# "on" のときだけ投稿を受け付ける
 SUBMISSIONS = "on"
 
-# 呼び出しの記録には IP アドレスが入るので残さない
 [observability]
 enabled = true
 

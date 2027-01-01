@@ -1,6 +1,3 @@
-//! Worker・取込バッチ・ブラウザー内の解析で共有する、語の定義と検査。
-//! ここは通信にもファイルにも触れない。
-
 pub mod auth;
 pub mod category;
 pub mod formats;
@@ -12,7 +9,6 @@ pub mod review;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
-/// 正本の上限。IME ごとの制限は書き出すときに検査する。
 pub const MAX_READING: usize = 100;
 pub const MAX_SURFACE: usize = 200;
 pub const MAX_TAG: usize = 32;
@@ -67,10 +63,8 @@ pub struct Word {
     pub pos: Pos,
 }
 
-/// 半角カナ（U+FF66〜U+FF9D）に対応する全角カナ。
 const WIDE_KANA: &str = "ヲァィゥェォャュョッーアイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン";
 
-/// 濁点（`voiced`）か半濁点の付いた字が、元の字から何番目にあるか。付かない字は 0。
 fn mark_step(kana: char, voiced: bool) -> u32 {
     const VOICEABLE: &str =
         "かきくけこさしすせそたちつてとはひふへほカキクケコサシスセソタチツテトハヒフヘホ";
@@ -88,7 +82,6 @@ fn mark_step(kana: char, voiced: bool) -> u32 {
     }
 }
 
-/// 半角カナと半角の中黒を全角にする。濁点と半濁点は前のかなと合わせる。
 pub fn widen_kana(text: &str) -> String {
     let mut wide = String::with_capacity(text.len());
     for c in text.chars() {
@@ -113,7 +106,6 @@ pub fn widen_kana(text: &str) -> String {
     wide
 }
 
-/// カタカナをひらがなにする。長音、中黒、ほかの字はそのまま。
 pub fn to_hiragana(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -123,7 +115,6 @@ pub fn to_hiragana(text: &str) -> String {
         .collect()
 }
 
-/// ひらがなをカタカナにする。
 fn to_katakana(text: &str) -> String {
     text.chars()
         .map(|c| match c {
@@ -133,8 +124,6 @@ fn to_katakana(text: &str) -> String {
         .collect()
 }
 
-/// タグの検索語を、名前と slug に当てる形にする。全角半角と大文字小文字をそろえ、
-/// かなはひらがな版とカタカナ版も返す。先頭の # は外す。検索語が残らなければ空。
 pub fn tag_search_forms(query: &str) -> Vec<String> {
     let folded: String = query.trim().nfkc().flat_map(char::to_lowercase).collect();
     let folded = folded.trim_start_matches('#').trim();
@@ -147,7 +136,6 @@ pub fn tag_search_forms(query: &str) -> Vec<String> {
     forms
 }
 
-/// 語の検索語を、読みに当てる形と、表記に当てる形（入力のままと NFKC）にする。
 pub fn word_search_forms(query: &str) -> [String; 3] {
     let query = query.trim();
     [
@@ -157,7 +145,6 @@ pub fn word_search_forms(query: &str) -> [String; 3] {
     ]
 }
 
-/// 読みをひらがな・長音・中黒にそろえる。ほかの文字があれば理由を返す。
 pub fn normalize_reading(raw: &str) -> Result<String, &'static str> {
     let reading = to_hiragana(&widen_kana(raw.trim()));
     if reading.is_empty() {
@@ -175,10 +162,30 @@ pub fn normalize_reading(raw: &str) -> Result<String, &'static str> {
     Ok(reading)
 }
 
-/// 制御文字と、見た目を偽れる書字方向の指定・幅の無い空白。
 fn is_hidden_char(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+        || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}')
+}
+
+fn join_dashed_digits(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let digit_at = |index: Option<usize>, bracket: char| {
+        index
+            .and_then(|i| chars.get(i))
+            .is_some_and(|&c| c.is_ascii_digit() || c == bracket)
+    };
+    chars
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let dash = matches!(c, '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{30FC}');
+            if dash && digit_at(i.checked_sub(1), ')') && digit_at(Some(i + 1), '(') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 pub fn normalize_surface(raw: &str) -> Result<String, &'static str> {
@@ -192,7 +199,6 @@ pub fn normalize_surface(raw: &str) -> Result<String, &'static str> {
     Ok(surface)
 }
 
-/// タグの名前はそのまま URL の一部（slug）になる。
 pub fn normalize_tag(raw: &str) -> Result<String, &'static str> {
     let tag: String = raw
         .trim()
@@ -207,7 +213,6 @@ pub fn normalize_tag(raw: &str) -> Result<String, &'static str> {
     Ok(tag)
 }
 
-/// メールアドレス、電話番号、郵便番号らしい文字があるか。
 pub fn looks_private(text: &str) -> bool {
     let narrow: String = text.nfkc().collect();
     let email = narrow.split_whitespace().any(|part| {
@@ -220,7 +225,7 @@ pub fn looks_private(text: &str) -> bool {
     });
     email
         || narrow.contains('〒')
-        || narrow
+        || join_dashed_digits(&narrow)
             .split(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '(' | ')')))
             .any(|run| {
                 let digits = run.chars().filter(char::is_ascii_digit).count();
@@ -231,12 +236,52 @@ pub fn looks_private(text: &str) -> bool {
 }
 
 impl Word {
-    /// 投稿や取込の 1 語を整える。使えなければ理由を返す。
     pub fn normalized(reading: &str, surface: &str, pos: Pos) -> Result<Word, &'static str> {
         Ok(Word {
             reading: normalize_reading(reading)?,
             surface: normalize_surface(surface)?,
             pos,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_phone_numbers_written_with_dash_lookalikes() {
+        for dash in ('\u{2010}'..='\u{2015}').chain(['\u{2212}', '\u{30FC}', '\u{FF70}']) {
+            assert!(
+                looks_private(&format!("090{dash}1234{dash}5678")),
+                "{dash:?}"
+            );
+        }
+        assert!(looks_private("03(1234)\u{2010}5678"));
+        assert!(looks_private("03\u{30FC}(1234)5678"));
+        assert!(looks_private("100\u{2212}0001"));
+        for text in [
+            "スーパー",
+            "第2ー3",
+            "ー09012345ー",
+            "090 1234 5678",
+            "090.1234.5678",
+        ] {
+            assert!(!looks_private(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn rejects_hidden_characters_in_surfaces() {
+        for c in ['\u{061C}', '\u{2028}', '\u{2029}', '\u{00AD}', '\u{180E}']
+            .into_iter()
+            .chain('\u{2060}'..='\u{2064}')
+            .chain('\u{206A}'..='\u{206F}')
+        {
+            assert!(normalize_surface(&format!("あ{c}い")).is_err(), "{c:?}");
+        }
+        for c in ['\u{200C}', '\u{200D}', '\u{FE0F}', '\u{E0100}', '\u{E0067}'] {
+            assert!(normalize_surface(&format!("あ{c}い")).is_ok(), "{c:?}");
+        }
     }
 }
