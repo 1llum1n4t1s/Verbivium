@@ -50,7 +50,7 @@ Invoke-WebRequest $file.url -OutFile "verbivium.zip"`;
 const JAVASCRIPT = `const base = "${BASE}";
 const get = async (path) => {
   const response = await fetch(base + path, {
-    // ブラウザーでは User-Agent を変えられないので、Node・Bun・Deno だけ付ける
+    // アプリの名前と連絡先を入れる（Chrome のページからは送られない）
     headers: { "User-Agent": "my-app/1.0 (https://example.com)" },
   });
   if (!response.ok) throw new Error(\`\${response.status} \${await response.text()}\`);
@@ -113,7 +113,7 @@ const ENDPOINTS: [path: string, text: string][] = [
   ["GET /tags?q=&sort=&cursor=&limit=", "カテゴリの検索と一覧。q は名前か slug の部分一致で、sort=words なら語数の多い順"],
   ["GET /tags/{slug}", "カテゴリの情報、最新の版、まとまりごとの語数、親と子"],
   ["GET /tags/{slug}/releases", "版の一覧"],
-  ["GET /tags/{slug}/releases/{番号|latest}?group=", "1 つの版の、1 つのまとまりのファイル（format ごとの ZIP の URL、サイズ、sha256）と出典"],
+  ["GET /tags/{slug}/releases/{番号|latest}?group=", "1 つの版の、1 つのまとまりのファイル（format ごとの ZIP の URL、サイズ、sha256）と出典。すべての語を書き出せない format は word_count が 0 になり、excluded に理由が入る"],
   ["GET /tags/{slug}/words?group=&q=&offset=&cursor=&limit=", "いまの語の一覧と検索。見るためのもので、版より新しいことがある"],
   ["GET /words/{id}", "語の詳細、属するカテゴリ、出典"],
   ["GET /sources、GET /sources/{id}", "出典とライセンス"],
@@ -146,7 +146,7 @@ export function developers(view: HTMLElement) {
       h("li", {}, "基点は ", c(BASE), " です。応答は UTF-8 の JSON で、項目名は snake_case、日時は UTC です。"),
       h("li", {}, "読み取りは認証なしです。キーやトークンは付けません。どのサイトのブラウザーからでも呼べます（CORS は全許可）。"),
       h("li", {}, "回数の制限は、同じ接続元から 1 分に 300 回までです。超えると 429 と ", c("Retry-After"), " を返すので、その秒数を待ってください。"),
-      h("li", {}, "応答は 5 分キャッシュされます（語の一覧は 1 分）。同じ内容を何度も取り直さず、", c("ETag"), " を使ってください。"),
+      h("li", {}, "応答は 5 分キャッシュされます（語の一覧は 1 分）。同じ内容を何度も取り直さず、", c("ETag"), " を使ってください。ヘッダーだけが要るときは HEAD で呼べます。"),
       h("li", {}, "作ったアプリやツールの名前・版・連絡先の URL を、", c("User-Agent"), " に入れてください（必須ではありません）。"),
       h("li", {}, "一覧は ", c('{"items": [...], "next_cursor": "..."}'), " の形です。", c("next_cursor"), " を ", c("cursor"), " に渡すと続きを読めます。", c("null"), " なら最後です。"),
       h("li", {}, "slug は URL エンコードして使います。たとえば「医学」は ", c("%E5%8C%BB%E5%AD%A6"), " です。"),

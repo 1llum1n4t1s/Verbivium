@@ -19,7 +19,11 @@ function arrange() {
   else side.home.after(side.element);
 }
 
+let counted = false;
+
 function showCount() {
+  if (counted) return;
+  counted = true;
   api<{ items: { word_count: number }[]; next_cursor: string | null }>("/api/v1/tags?limit=200").then(
     (page) => {
       if (page.next_cursor) return;
@@ -27,7 +31,9 @@ function showCount() {
       count.textContent = `公開中の辞書 ${num(page.items.filter((tag) => tag.word_count > 0).length)} 件`;
       count.hidden = false;
     },
-    () => {},
+    () => {
+      counted = false;
+    },
   );
 }
 
@@ -76,7 +82,10 @@ async function render() {
   try {
     const [first, slug, sub] = segments() ?? ["not-found"];
     void loadConfig().then((c) => showPosting(c.submissions_open), () => showPosting(false));
-    if (!first) home(view);
+    if (!first) {
+      showCount();
+      home(view);
+    }
     else if (first === "tags" && slug && !sub) await tag(view, slug, current);
     else if (first === "tags" && slug && sub === "copy") await copy(view, slug, current);
     else if (first === "tags" && slug && sub === "license") await licenses(view, slug, current);
@@ -171,5 +180,4 @@ addEventListener("popstate", (event) => {
 wide.addEventListener("change", arrange);
 const header = document.querySelector("header")!;
 new ResizeObserver(() => document.querySelector<HTMLElement>(".layout")!.style.setProperty("--side-head", `${header.offsetHeight}px`)).observe(header);
-showCount();
 void render();

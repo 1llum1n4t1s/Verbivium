@@ -230,7 +230,12 @@ pub fn build(
     let mut files = Vec::new();
     for format in FORMAT_NAMES {
         let (kept, excluded) = usable(format, entries);
-        for (index, part) in kept.chunks(WORDS_PER_PART).enumerate() {
+        let parts: Vec<&[&Entry]> = if kept.is_empty() && !excluded.is_empty() {
+            vec![&[]]
+        } else {
+            kept.chunks(WORDS_PER_PART).collect()
+        };
+        for (index, part) in parts.into_iter().enumerate() {
             let (name, content) = body(format, tag, version, part);
             let bytes = zipped(&name, &content, sources)?;
             files.push(File {
@@ -249,6 +254,29 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_format_that_rejects_every_word_still_reports_why() {
+        let entry = Entry {
+            id: 1,
+            word: Word {
+                reading: "ーあ".into(),
+                surface: "語".into(),
+                pos: crate::Pos::Noun,
+            },
+        };
+        let files = build("名前", 1, &[entry], &[]).unwrap();
+        let counts: Vec<(&str, usize, usize)> = files
+            .iter()
+            .map(|f| (f.format, f.word_count, f.excluded.len()))
+            .collect();
+        for format in FORMAT_NAMES {
+            let empty = format == "atok";
+            let expected = (format, usize::from(!empty), usize::from(empty));
+            assert!(counts.contains(&expected), "{counts:?}");
+        }
+        assert!(build("名前", 1, &[], &[]).unwrap().is_empty());
+    }
 
     #[test]
     fn fingerprint_covers_every_value_in_sources_text() {

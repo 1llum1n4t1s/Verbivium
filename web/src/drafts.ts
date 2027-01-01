@@ -15,13 +15,32 @@ export interface Saved {
   via: string;
   linked: boolean;
   unconfirmed?: boolean;
+  ending?: boolean;
 }
 
 const KEY = "verbivium:drafts";
 
-export function loadDrafts(): Saved | null {
+let known: string | null = null;
+
+let epoch = 0;
+
+export const draftEpoch = () => epoch;
+
+function stored(): string | null {
   try {
-    const text = sessionStorage.getItem(KEY);
+    return sessionStorage.getItem(KEY);
+  } catch {
+    return null;
+  }
+}
+
+export const changedElsewhere = () => stored() !== known;
+
+export function loadDrafts(): Saved | null {
+  const text = stored();
+  if (text !== known) epoch++;
+  known = text;
+  try {
     return text ? (JSON.parse(text) as Saved) : null;
   } catch {
     return null;
@@ -31,8 +50,13 @@ export function loadDrafts(): Saved | null {
 export function draftsOf(owner: string): Saved | null {
   const saved = loadDrafts();
   if (!saved || saved.owner === owner) return saved;
-  clearDrafts();
+  endDrafts();
   return null;
+}
+
+export function endDrafts() {
+  epoch++;
+  clearDrafts();
 }
 
 export function saveDrafts(saved: Saved): boolean {
@@ -41,7 +65,9 @@ export function saveDrafts(saved: Saved): boolean {
     return true;
   }
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(saved));
+    const text = JSON.stringify(saved);
+    sessionStorage.setItem(KEY, text);
+    known = text;
     return true;
   } catch {
     clearDrafts();
@@ -68,10 +94,42 @@ export async function sendingSettled() {
   while (inFlight.size) await Promise.all(inFlight);
 }
 
+let ending: Promise<void> | null = null;
+
+export async function whileEnding(work: () => Promise<void>) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  ending = promise;
+  try {
+    await work();
+  } finally {
+    ending = null;
+    resolve();
+  }
+}
+
+export const isEnding = () => ending !== null;
+
+export async function endingSettled() {
+  while (ending) await ending;
+}
+
+export function markEnding() {
+  const saved = loadDrafts();
+  if (saved) saveDrafts({ ...saved, ending: true });
+}
+
+export function settleEnding(loggedIn: boolean) {
+  const saved = loadDrafts();
+  if (!saved?.ending) return;
+  if (loggedIn) saveDrafts({ ...saved, ending: false });
+  else endDrafts();
+}
+
 export function clearDrafts() {
   try {
     sessionStorage.removeItem(KEY);
   } catch {}
+  known = stored();
 }
 
 let question: (() => string | null) | null = null;
@@ -90,6 +148,10 @@ export function setGuard(next: (() => string | null) | null, save: (() => boolea
   if (next) addEventListener("beforeunload", beforeUnload);
   else removeEventListener("beforeunload", beforeUnload);
 }
+
+addEventListener("pageshow", (event) => {
+  if (event.persisted) keep?.();
+});
 
 export function confirmLeave(): boolean {
   const text = question?.();

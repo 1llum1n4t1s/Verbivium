@@ -29,7 +29,7 @@ IME の辞書を共有する Web サービス。Cloudflare Workers（Rust）+ D1
 
 コンパイラーが食い違いを見つけないので、片方を変えたらもう片方も直す。
 
-- `core/src/release.rs` の `Group` の順とライセンス ID は、`worker/src/read.rs` の `GROUP_RANK` と `worker/src/jobs.rs` の `RANK`（SQL の `CASE`）と同じにする。ずれると、別のライセンスのまとまりで語を配る。
+- `core/src/release.rs` の `Group` の順とライセンス ID は、`worker/src/read.rs` の `GROUP_RANK` と `worker/src/releases.rs` の `RANK`（SQL の `CASE`）と同じにする。ずれると、別のライセンスのまとまりで語を配る。
 - 投稿の条件を変えたら、`web/src/legal.ts` の本文と改定日、`worker/src/write.rs` の `TERMS_VERSION` を一緒に変える。版が違う画面からの送信は断られ、新しい条件に同意してもらえる。
 - 定期実行の cron は `wrangler.toml` と `jobs.rs` の `WEEKLY`・`REVIEW` で同じ文字列にする。一致しない cron は版の生成として動く。
 - 2 列にする幅（60rem）は `web/src/main.ts` と `web/style.css` の両方にある。

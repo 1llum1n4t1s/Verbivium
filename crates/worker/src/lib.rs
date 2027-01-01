@@ -1,5 +1,6 @@
 use worker::{Context, Env, Method, Request, Response, ScheduleContext, ScheduledEvent, event};
 
+mod admin;
 mod auth;
 mod categories;
 mod http;
@@ -7,6 +8,8 @@ mod jobs;
 mod me;
 mod nuntius;
 mod read;
+mod releases;
+mod reports;
 mod sitemap;
 mod write;
 
@@ -22,18 +25,17 @@ async fn throttle(env: &Env, binding: &str, key: String) -> Result<()> {
 
 async fn public_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response> {
     let db = env.d1("DB")?;
-    let get = req.method() == Method::Get;
+    let readable = matches!(req.method(), Method::Get | Method::Head);
     let key = write::source_hash(&req, env)?;
     match path {
-        ["submissions", batch, "withdraw"] if req.method() == Method::Post => {
+        ["submissions", batch, "withdraw"] => {
+            if req.method() != Method::Post {
+                return Err(ApiError::not_allowed("POST"));
+            }
             throttle(env, "WRITE_LIMIT", key).await?;
             write::withdraw(&mut req, &db, batch).await
         }
-        _ if !get => Err(ApiError::new(
-            405,
-            "invalid_request",
-            "この方法は使えません",
-        )),
+        _ if !readable => Err(ApiError::not_allowed("GET, HEAD")),
         _ => {
             throttle(env, "READ_LIMIT", key).await?;
             match path {
@@ -64,7 +66,7 @@ async fn site_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response
     let db = env.d1("DB")?;
     if let ["admin", rest @ ..] = path {
         throttle(env, "WRITE_LIMIT", write::source_hash(&req, env)?).await?;
-        return write::admin(&mut req, env, &db, rest).await;
+        return admin::admin(&mut req, env, &db, rest).await;
     }
     if req.method() == Method::Get {
         match path {
@@ -179,7 +181,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> worker::Result<Response
             .set("Access-Control-Allow-Methods", "GET, POST")?;
         preflight.headers().set(
             "Access-Control-Allow-Headers",
-            "Authorization, Content-Type, If-None-Match",
+            "Authorization, Content-Type, If-None-Match, User-Agent",
         )?;
         return with_cors(preflight);
     }
@@ -209,7 +211,7 @@ async fn scheduled(event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     } else if cron == jobs::REVIEW {
         jobs::review(&env, true).await
     } else {
-        jobs::releases(&env).await
+        releases::releases(&env).await
     };
     if let Err(error) = result {
         worker::console_error!("定期実行に失敗: {}", error.detail);

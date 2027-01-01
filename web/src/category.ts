@@ -29,7 +29,7 @@ export function categoryName(categories: Category[], slug: string): string {
 }
 
 export function ordered(categories: Category[]): Category[] {
-  const byName = [...categories].sort((a, b) => a.name.localeCompare(b.name, "ja"));
+  const byName = categories.toSorted((a, b) => a.name.localeCompare(b.name, "ja"));
   return byName.filter((c) => !c.parent).flatMap((parent) => [parent, ...byName.filter((c) => c.parent === parent.slug)]);
 }
 

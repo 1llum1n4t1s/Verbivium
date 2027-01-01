@@ -349,7 +349,7 @@ async fn release(
         .await?
         .ok_or_else(ApiError::not_found)?;
         let url = req.url()?;
-        let path = url.path().trim_end_matches("latest");
+        let path = url.path().trim_end_matches('/').trim_end_matches("latest");
         let location = format!("{path}{}?group={}", latest.version, group.as_str());
         return response(
             302,

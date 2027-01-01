@@ -120,7 +120,7 @@ async fn list(req: &Request, db: &D1Database, user: &User) -> Result<Response> {
 async fn owned(db: &D1Database, user: &User, batch: &str) -> Result<()> {
     row::<Value>(
         db,
-        "SELECT 1 AS found FROM submissions WHERE batch_id = ?1 AND user_id = ?2 LIMIT 1",
+        "SELECT 1 AS found FROM submissions WHERE batch_id = ?1 AND +user_id = ?2 LIMIT 1",
         &[text(batch), text(&user.id)],
     )
     .await?

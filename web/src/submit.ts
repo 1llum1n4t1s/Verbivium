@@ -1,7 +1,7 @@
 import { loginMessage, loginPanel } from "./account";
 import { categoryName, findCategory, ordered, pickCategory, restoreChoice } from "./category";
 import { collector, keyOf } from "./collector";
-import { type Draft, draftsOf, loadDrafts, saveDrafts, sendingSettled, setGuard } from "./drafts";
+import { changedElsewhere, type Draft, draftEpoch, draftsOf, endingSettled, loadDrafts, saveDrafts, sendingSettled, setGuard, settleEnding } from "./drafts";
 import { ApiFailure, api, explain, field, focusLost, forgetMe, h, link, loadConfig, loadMe, num, POS_LABELS, post, statusText, turnstile } from "./dom";
 import { parseFragment } from "./fragment";
 
@@ -21,15 +21,27 @@ function restoreHash() {
   if (Date.now() - at < SAVED_FOR) history.replaceState(history.state, "", location.pathname + location.search + hash);
 }
 
+let latestList = 0;
+
 export async function submit(view: HTMLElement, current: () => boolean) {
-  forgetMe();
-  const me = await loadMe();
-  await sendingSettled();
-  if (!current()) return;
+  let epoch: number;
+  let me: Awaited<ReturnType<typeof loadMe>>;
+  do {
+    await sendingSettled();
+    await endingSettled();
+    if (!current()) return;
+    epoch = draftEpoch();
+    forgetMe();
+    me = await loadMe();
+    if (!current()) return;
+  } while (epoch !== draftEpoch());
   const notice = loginMessage();
   restoreHash();
   const { words: linked, via } = parseFragment(location.hash, POS_LABELS);
+  const list = ++latestList;
+  settleEnding(me.logged_in);
   const saved = me.logged_in ? draftsOf(me.user_key) : loadDrafts();
+  epoch = draftEpoch();
   if (!me.logged_in) {
     const waiting = (saved?.file.length ?? 0) + (saved?.direct.length ?? 0);
     view.append(
@@ -41,6 +53,7 @@ export async function submit(view: HTMLElement, current: () => boolean) {
     );
     return;
   }
+  const owner = me.user_key;
   const config = await loadConfig();
   if (!current()) return;
   const restore = (d: Draft): Draft => ({ reading: d.reading, surface: d.surface, pos: d.pos, selected: d.selected, ...restoreChoice(config.categories, d) });
@@ -75,13 +88,23 @@ export async function submit(view: HTMLElement, current: () => boolean) {
     doubt.focus();
   };
 
+  let posting = 0;
   let timer = 0;
   const save = () => {
     clearTimeout(timer);
+    if (list !== latestList) return false;
+    if (epoch !== draftEpoch() || changedElsewhere()) {
+      for (const item of items) item.warn("ほかの画面で下書きが変わったため、ここの一覧は保存できません。画面を読み直してください。");
+      return false;
+    }
     const [files, typed] = items;
-    const ok = saveDrafts({ owner: me.user_key, file, direct, common: { file: files!.shared(), direct: typed!.shared() }, via: source, linked: fromLink, unconfirmed: doubtful });
+    const ok = saveDrafts({ owner, file, direct, common: { file: files!.shared(), direct: typed!.shared() }, via: source, linked: fromLink, unconfirmed: doubtful || posting > 0 });
     for (const item of items) item.warn(ok ? "" : "一覧が大きすぎて、下書きを保存できません。この画面を移ったり閉じたりすると、一覧は消えます。");
     return ok;
+  };
+  const inDoubt = (on: boolean) => {
+    posting += on ? 1 : -1;
+    save();
   };
   const changed = (now = false) => {
     clearTimeout(timer);
@@ -89,8 +112,8 @@ export async function submit(view: HTMLElement, current: () => boolean) {
     else timer = setTimeout(save, 400) as unknown as number;
   };
   const items = [
-    { title: "ファイルから", ...collector({ config, kind: "file", drafts: file, via: "", linked: false, shared: restoreChoice(config.categories, saved?.common.file), changed, owner: me.user_key, unconfirmed }) },
-    { title: "1 語ずつ", ...collector({ config, kind: "direct", drafts: direct, via: source, linked: fromLink, shared: restoreChoice(config.categories, saved?.common.direct), changed, owner: me.user_key, unconfirmed }) },
+    { title: "ファイルから", ...collector({ config, kind: "file", drafts: file, via: "", linked: false, shared: restoreChoice(config.categories, saved?.common.file), changed, owner, inDoubt, unconfirmed }) },
+    { title: "1 語ずつ", ...collector({ config, kind: "direct", drafts: direct, via: source, linked: fromLink, shared: restoreChoice(config.categories, saved?.common.direct), changed, owner, inDoubt, unconfirmed }) },
   ];
   const buttons = items.map(({ title, panel }, index) => {
     const button = h("button", { type: "button", class: "button", role: "tab", id: `tab-${index}`, onclick: () => select(index) }, title);
@@ -144,19 +167,27 @@ export function withdraw(view: HTMLElement) {
   const output = h("div", { role: "status" });
   const path = () => `/api/v1/submissions/${encodeURIComponent(batch.value.trim())}`;
   type Status = { items: { index: number; status: string; code?: string; published?: unknown }[] };
+  let latest = 0;
+  let withdrawing = false;
   const ask = (text: string, control: HTMLElement) => {
+    latest++;
     output.replaceChildren(h("p", { class: "error" }, text));
     control.focus();
   };
   const run = async (request: () => Promise<Status>, done = "") => {
+    if (withdrawing) return;
+    withdrawing = done !== "";
+    const id = ++latest;
     output.replaceChildren(h("p", { class: "loading" }, "確認中…"));
     try {
       const status = await request();
+      if (id !== latest) return;
       output.replaceChildren(
         h("p", {}, done),
         h("ul", {}, status.items.map((i) => h("li", {}, `${num(i.index + 1)} 語目: ${statusText(i)}${i.code ? `。${explain(i.code)}` : ""}`))),
       );
     } catch (error) {
+      if (id !== latest) return;
       if (error instanceof ApiFailure && error.status === 404) {
         output.replaceChildren(
           h("p", { class: "error" }, "この受付番号は見つかりませんでした。次を確かめてください。"),
@@ -173,6 +204,8 @@ export function withdraw(view: HTMLElement) {
       } else {
         output.replaceChildren(h("p", { class: "error" }, `${(error as Error).message}。時間をおいて、もう一度試してください`));
       }
+    } finally {
+      if (done) withdrawing = false;
     }
   };
   view.append(
@@ -193,6 +226,7 @@ export function withdraw(view: HTMLElement) {
           type: "button",
           class: "button danger",
           onclick: () => {
+            if (withdrawing) return;
             if (!batch.value.trim()) return ask("受付番号を入れてください", batch);
             if (!token.value.trim()) return ask("取り下げ用の鍵を入れてください", token);
             if (!confirm("この受付の語をすべて取り下げますか？\n取り下げは元に戻せません。配布済みのファイルからは消えません。")) return;
@@ -235,7 +269,7 @@ export async function report(view: HTMLElement) {
   }
   const order = ordered(config.categories).map((c) => c.slug);
   const rank = (slug: string) => (order.includes(slug) ? order.indexOf(slug) : order.length);
-  const tags = [...(word.tags ?? [])].sort((a, b) => rank(a) - rank(b));
+  const tags = (word.tags ?? []).toSorted((a, b) => rank(a) - rank(b));
   const reasons = REASONS.filter((reason) => reason.kind !== "category" || tags.length > 0);
   const choices = reasons.map((reason) => h("input", { type: "radio", name: "reason", value: reason.kind }));
   const categoryChoices = tags.map((slug) => h("input", { type: "radio", name: "category", value: slug }));

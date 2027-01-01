@@ -131,13 +131,9 @@ export async function copy(view: HTMLElement, slug: string, stillHere: () => boo
   const previous = h("button", { type: "button", class: "button", onclick: () => move(-1) }, "前の語");
   const next = h("button", { type: "button", class: "button", onclick: () => move(1) }, "次の語");
 
-  let shown = false;
   const onKey = (event: KeyboardEvent) => {
-    if (view.isConnected) shown = true;
-    else {
-      if (shown) document.removeEventListener("keydown", onKey);
-      return;
-    }
+    if (!stillHere()) return document.removeEventListener("keydown", onKey);
+    if (!view.isConnected) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if ((event.target as Element).closest("input, textarea, select")) return;
     if (event.key === "ArrowLeft") move(-1);

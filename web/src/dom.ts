@@ -78,26 +78,22 @@ export async function copyToClipboard(text: string, host: HTMLElement): Promise<
 }
 
 export class ApiFailure extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly code?: string) {
     super(message);
   }
 }
 
-export class UnreadableReply extends Error {
-  constructor() {
-    super("応答を最後まで読めませんでした");
-  }
-}
+export const surelyRefused = (error: unknown) => error instanceof ApiFailure && error.code !== undefined && error.code !== "internal";
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init).catch(() => {
     throw new Error("通信できませんでした。接続を確かめてください");
   });
   const body = await response.json().catch(() => {
-    if (response.ok && response.status !== 204) throw new UnreadableReply();
+    if (response.ok && response.status !== 204) throw new Error("応答を最後まで読めませんでした");
     return null;
   });
-  if (!response.ok) throw new ApiFailure(response.status, body?.detail ?? `失敗しました（${response.status}）`);
+  if (!response.ok) throw new ApiFailure(response.status, body?.detail ?? `失敗しました（${response.status}）`, body?.code);
   return body as T;
 }
 

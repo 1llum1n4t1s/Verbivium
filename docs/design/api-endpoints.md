@@ -39,6 +39,7 @@ API の `tags`（tag）は、画面の「カテゴリ」です。
  "parent": null, "children": [{"slug": "...", "name": "..."}]}
 ```
 
+- `GET` の代わりに `HEAD` も使えます（応答のヘッダーだけを返し、回数は `GET` と同じに数えます）。使えないメソッドには 405 と `Allow` を返します。
 - `parent` は、語が一緒に入る上のカテゴリ（`{"slug", "name"}` か null）で、一覧（`GET /tags`）の各項目にも付きます。`children` は 1 件の取得にだけ付きます。
 
 版の応答（`/releases/15?group=open`）:
@@ -54,7 +55,7 @@ API の `tags`（tag）は、画面の「カテゴリ」です。
 - 版の番号はタグごとの整数で、まとまりの間で共通です。番号は戻しません。巻き戻すときは、前の内容で新しい版を作ります。
 - `format` は、最初は `json`・`microsoft-ime`・`google`・`atok` の 4 つです。名前は KuzuKey の `Format`（kebab-case）に合わせます。Mac 用と Gboard 用は、0 段階の実機確認の後に足します。
 - ファイルはすべて ZIP にし、`LICENSE.txt` と `SOURCES.txt` を入れます（`gpl` は `GPL-2.0.txt` も。[6 章](distribution.md)）。ZIP は Cloudflare が既定でキャッシュする拡張子です。JSON と txt は既定ではキャッシュされません（[Default cache behavior](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)）。
-- 10 万語を超えるときは `part` を分けます。`excluded` は [7 章](distribution.md)の「書き出せない語」の件数と理由です。
+- 10 万語を超えるときは `part` を分けます。`excluded` は [7 章](distribution.md)の「書き出せない語」の件数と理由です。すべての語を書き出せない形式は、`word_count` が 0 のファイルを 1 つ返し、`excluded` に理由を入れます（この対応より前に作った版では、その形式のファイルがありません）。
 
 ### 12.10 投稿の状態
 

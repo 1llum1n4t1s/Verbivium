@@ -86,6 +86,18 @@ check("タグ詳細", detail.body.groups?.open?.word_count > 1000, detail.body);
 const etag = detail.headers.get("ETag")!;
 check("ETag 304", (await call(`/api/v1/tags/${PLACE}`, { headers: { "If-None-Match": etag } })).status === 304);
 const latest = await call(`/api/v1/tags/${PLACE}/releases/latest`);
+const head = await fetch(`${base}/api/v1/tags`, { method: "HEAD" });
+check("HEAD は本文の無い 200", head.status === 200 && !!head.headers.get("ETag") && (await head.text()) === "", head.status);
+const allowOf = async (path: string, method: string) => {
+  const response = await fetch(base + path, { method });
+  return `${response.status} ${response.headers.get("Allow")}`;
+};
+const allowed = [await allowOf("/api/v1/tags", "DELETE"), await allowOf("/api/v1/submissions/x/withdraw", "GET")];
+check("使えないメソッドは Allow 付きの 405", equal(allowed, ["405 GET, HEAD", "405 POST"]), allowed);
+const slashed = await call(`/api/v1/tags/${PLACE}/releases/latest/`);
+check("latest の末尾の / は無視する", slashed.status === 302 && slashed.headers.get("Location") === latest.headers.get("Location"), [slashed.status, slashed.headers.get("Location")]);
+const preflight = await fetch(`${base}/api/v1/tags`, { method: "OPTIONS", headers: { Origin: "https://example.com", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "user-agent" } });
+check("別のサイトから User-Agent を付けて呼べる", !!preflight.headers.get("Access-Control-Allow-Headers")?.toLowerCase().split(", ").includes("user-agent"), preflight.headers.get("Access-Control-Allow-Headers"));
 check("latest は 302", latest.status === 302 && latest.headers.get("Location")!.includes("/releases/1?group=open"), [latest.status, latest.headers.get("Location")]);
 const release = await call(`/api/v1/tags/${PLACE}/releases/1`);
 check("版のファイル 4 形式", release.body.files?.length === 4, release.body);
@@ -265,9 +277,16 @@ check(
 );
 check("AI が処理した一覧は空", equal((await pendingList()).body.actions, []), (await pendingList()).body);
 
-for (const path of ["/", `/tags/${PLACE}`, "/submit", "/me", "/google-g.svg", "/main.js", "/parser.wasm", "/style.css"]) {
+const pages = ["/", `/tags/${PLACE}`, "/submit", "/me"].map((path) => [path, "text/html", true] as const);
+const assets = ([["/google-g.svg", "image/svg+xml", true], ["/main.js", "text/javascript", false], ["/parser.wasm", "application/wasm", false], ["/style.css", "text/css", false], ["/fonts.css", "text/css", false]] as const);
+for (const [path, type, untouched] of [...pages, ...assets]) {
   const response = await fetch(base + path, { headers: { "Sec-Fetch-Mode": "navigate" } });
-  check(`画面 ${path}`, response.status === 200 && !!response.headers.get("Content-Security-Policy"), response.status);
+  const cache = response.headers.get("Cache-Control") ?? "";
+  check(
+    `画面 ${path}`,
+    response.status === 200 && !!response.headers.get("Content-Security-Policy") && !!response.headers.get("Content-Type")?.startsWith(type) && cache.includes("must-revalidate") && cache.includes("no-transform") === untouched,
+    [response.status, response.headers.get("Content-Type"), cache],
+  );
 }
 const same = { ...submission, words: [{ reading: "カサナリ", surface: "重複語", pos: "noun", category: "スポーツ" }] };
 const first = await call("/api/site/submissions", json(same, { Cookie: user.cookie }));
@@ -606,6 +625,7 @@ const lower = await call(tagUrl("未公開").toLowerCase());
 check("公開前のまま統合した別名も転送", hiddenAlias.status === 200 && lower.status === 308 && lower.headers.get("Location") === tagUrl("newest-game"), [hiddenAlias.body, lower.status, lower.headers.get("Location")]);
 check("2 段の統合後の語", equal(await surfaces("newest-game"), ["別名の語A", "別名の語B", "別名の語C", "別名の語D"]), await surfaces("newest-game"));
 
+check("無い語の非公開は 404", (await call("/api/site/admin/words/999999999/hide", json({}, admin))).status === 404);
 await call(`/api/site/admin/words/${wordD}/hide`, json({}, admin));
 check("通報で隠した語は統合先から消える", !(await surfaces("newest-game")).includes("別名の語D"));
 await call(`/api/site/admin/words/${wordD}/unhide`, json({}, admin));
@@ -719,7 +739,7 @@ const hiddenAgain = await decide(plain, "hide");
 check("何度呼んでも同じ結果", hiddenAgain.status === 200 && (await call(`/api/v1/words/${wordD}`)).body.removed === "hidden" && (await d1(`SELECT status FROM reports WHERE id = ${plain}`))[0].status === "accepted");
 check("keep で非公開を戻す", (await decide(plain, "keep")).status === 200 && (await surfaces("newest-game")).includes("別名の語D") && (await d1(`SELECT status FROM reports WHERE id = ${plain}`))[0].status === "dismissed");
 
-for (const slug of ["family", "merge-open", "merge-open-to", "merge-out", "merge-out-to"]) await addCategory(slug);
+for (const slug of ["family", "merge-open", "merge-open-to", "merge-out", "merge-out-to", "merge-live", "merge-live-to", "merge-back", "merge-back-to"]) await addCategory(slug);
 for (const slug of ["sib-a", "sib-b"]) {
   await d1(`INSERT INTO tags (slug, name, status, parent_id, created_at, updated_at) SELECT '${slug}', '${slug}', 'public', id, ${NOW}, ${NOW} FROM tags WHERE slug = 'family'`);
 }
@@ -808,6 +828,35 @@ await decide(outReport, "out");
 await aliasTo("merge-out", "merge-out-to");
 await decide(outReport, "keep");
 check("統合前に外した語は、keep で統合先に出る", (await surfaces("merge-out-to")).includes("判定の語5"), await liveRows("判定の語5"));
+
+await d1(`INSERT INTO tags (slug, name, status, parent_id, created_at, updated_at) SELECT 'merge-live-child', 'merge-live-child', 'public', id, ${NOW}, ${NOW} FROM tags WHERE slug = 'merge-live-to'`);
+await register([["はんてい", "判定の語10", "merge-live"], ["はんてい", "判定の語11", "merge-live"]]);
+await register([["はんてい", "判定の語10", "merge-live-child"], ["はんてい", "判定の語12", "merge-live-child"]]);
+const liveReport = await pointOut("判定の語10", { kind: "category", tag: "merge-live" });
+await decide(liveReport, "out");
+const dirtyOf = async (slug: string) => (await d1(`SELECT dirty FROM tags WHERE slug = '${slug}'`))[0].dirty as number;
+const dirtyBefore = [await dirtyOf("merge-live-to"), await dirtyOf("merge-live-child")];
+check("統合の前は、外した語が統合先とその子で公開中", equal(await liveRows("判定の語10"), ["merge-live-child", "merge-live-to"]), await liveRows("判定の語10"));
+await aliasTo("merge-live", "merge-live-to");
+check("統合元で外した語は、統合先とその子からも外れる", equal(await liveRows("判定の語10"), []), await liveRows("判定の語10"));
+check("外していない語は、統合先とその子に残る", equal(await surfaces("merge-live-to"), ["判定の語11", "判定の語12"]) && equal(await surfaces("merge-live-child"), ["判定の語12"]), [await surfaces("merge-live-to"), await surfaces("merge-live-child")]);
+const dirtyAfter = [await dirtyOf("merge-live-to"), await dirtyOf("merge-live-child")];
+check("語が外れた統合先とその子は、版を作り直す", dirtyAfter.every((n, i) => n > dirtyBefore[i]), [dirtyBefore, dirtyAfter]);
+const mergeMarks = await d1("SELECT DISTINCT wt.removed_at = m.merged_at AS marked, wt.removed_reason AS reason FROM word_tags wt JOIN words w ON w.id = wt.word_id JOIN tags t ON t.id = wt.tag_id JOIN tags m ON m.slug = 'merge-live' WHERE w.surface = '判定の語10' AND t.slug <> 'merge-live'");
+check("統合で外した行には、統合の時刻が付く", equal(mergeMarks, [{ marked: 1, reason: "report" }]), mergeMarks);
+await register([["はんてい", "判定の語10", "merge-live-to"]]);
+check("統合で外した語は、再投稿で戻らない", equal(await liveRows("判定の語10"), []), await liveRows("判定の語10"));
+await decide(liveReport, "keep");
+check("統合で外した語は、keep で統合先とその子に戻る", (await surfaces("merge-live-to")).includes("判定の語10") && (await surfaces("merge-live-child")).includes("判定の語10"), await liveRows("判定の語10"));
+
+await register([["はんてい", "判定の語13", "merge-back"]]);
+await register([["はんてい", "判定の語13", "merge-back-to"]]);
+const backReport = await pointOut("判定の語13", { kind: "category", tag: "merge-back-to" });
+await decide(backReport, "out");
+await aliasTo("merge-back", "merge-back-to");
+check("統合先で外した語は、統合元の行でも戻らない", equal(await liveRows("判定の語13"), []), await liveRows("判定の語13"));
+await decide(backReport, "keep");
+check("統合先で外した語は、keep で統合先に戻る", (await surfaces("merge-back-to")).includes("判定の語13"), await liveRows("判定の語13"));
 
 await register([["はんてい", "判定の語6", "sib-a"]]);
 const wordHide = await pointOut("判定の語6", { kind: "offensive" });

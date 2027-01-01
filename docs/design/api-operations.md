@@ -19,6 +19,7 @@
   - 資料は IP を鍵にすることを勧めていません。ただ認証のない API なので、鍵付きハッシュにした IP を鍵にし、値はゆるめにします。
 - CORS は次のとおりです。
   - `/api/v1/` の GET と取り下げは `Access-Control-Allow-Origin: *` にし、Cookie は使いません。
+  - `Allow-Headers` に `Authorization, Content-Type, If-None-Match, User-Agent` を入れます。`User-Agent` は、Firefox などページから変えられるブラウザーで「API の使い方」の見本を動かすためです。
   - `Expose-Headers` に `ETag, Link, Retry-After, Deprecation, Sunset` を入れます。
   - `/api/site/` は自サイトの Origin だけを許します。
   - 配布ファイルは、R2 の CORS 設定で任意の Origin からの GET を許します。

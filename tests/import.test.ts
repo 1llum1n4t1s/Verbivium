@@ -1,7 +1,7 @@
 import { $ } from "bun";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +10,13 @@ const tool = join(root, "target/release", process.platform === "win32" ? "verbiv
 
 const line = (town: string, kana: string) =>
   `13101,"100  ","1000000","トウキョウト","チヨダク","${kana}","東京都","千代田区","${town}",0,0,0,0,0,0`;
+
+function migrated() {
+  const db = new Database(":memory:");
+  const directory = join(root, "migrations");
+  for (const name of readdirSync(directory).filter((file) => file.endsWith(".sql")).sort()) db.run(readFileSync(join(directory, name), "utf8"));
+  return db;
+}
 
 async function sql(lines: string[]) {
   const directory = mkdtempSync(join(tmpdir(), "verbivium-import-"));
@@ -23,8 +30,7 @@ async function sql(lines: string[]) {
 }
 
 test("差分を反映し、繰り返しても変わらず、大きく減ったら何もしない", async () => {
-  const db = new Database(":memory:");
-  db.run(await Bun.file(join(root, "migrations/0001_init.sql")).text());
+  const db = migrated();
   const all = (await Array.fromAsync({ length: 9 }, async (_, i) => i)).map((i) => line(`町${"一二三四五六七八九"[i]}`, `マチ${"アイウエオカキクケ"[i]}`));
   const active = () => db.query("SELECT COUNT(*) AS n FROM word_tags WHERE removed_at IS NULL").get() as { n: number };
   const dirty = () => db.query("SELECT dirty FROM tags WHERE slug = '地名'").get() as { dirty: number };
@@ -43,7 +49,7 @@ test("差分を反映し、繰り返しても変わらず、大きく減った�
   expect(db.query("SELECT removed_reason AS r FROM word_tags WHERE removed_at IS NOT NULL").get()).toEqual({ r: "source_removed" });
 
   const broken = await sql(all.slice(0, 1));
-  expect(() => db.run(broken)).toThrow();
+  expect(() => db.run(broken)).toThrow("NOT NULL constraint failed: import_guard.ok");
   expect(active().n).toBe(9);
   expect(dirty().dirty).toBe(2);
   expect(db.query("SELECT ok FROM import_guard").get()).toEqual({ ok: 0 });
@@ -52,13 +58,12 @@ test("差分を反映し、繰り返しても変わらず、大きく減った�
   expect(active().n).toBe(10);
 
   db.run(await sql([...all, line("町一", "マチア").replace("13101", "27102").replace("千代田区", "都島区").replace("チヨダク", "ミヤコジマク")]));
-  expect(db.query("SELECT slug FROM tags").all()).toEqual([{ slug: "地名" }]);
+  expect(db.query("SELECT DISTINCT t.slug FROM word_tags wt JOIN tags t ON t.id = wt.tag_id").all()).toEqual([{ slug: "地名" }]);
   expect(active().n).toBe(11);
 });
 
 test("利用者の指摘でカテゴリから外した語は、再取込で戻らず、版も作り直さない", async () => {
-  const db = new Database(":memory:");
-  db.run(await Bun.file(join(root, "migrations/0001_init.sql")).text());
+  const db = migrated();
   const all = Array.from({ length: 9 }, (_, i) => line(`町${"一二三四五六七八九"[i]}`, `マチ${"アイウエオカキクケ"[i]}`));
   const first = await sql(all);
   db.run(first);
@@ -79,6 +84,19 @@ test("利用者の指摘でカテゴリから外した語は、再取込で戻�
     { source_id: 2, removed_reason: "report" },
   ]);
   db.run(await sql(all.slice(1)));
+  db.run(first);
+  expect(live()).toBe(total - 2);
+
+  const [c] = db.query("SELECT word_id FROM word_tags WHERE removed_at IS NULL ORDER BY word_id DESC LIMIT 1").all() as { word_id: number }[];
+  const place = (db.query("SELECT id FROM tags WHERE slug = '地名'").get() as { id: number }).id;
+  db.run(`INSERT INTO tags (slug, name, status, alias_of, created_at, updated_at) VALUES ('旧地名', '旧地名', 'public', ${place}, '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z')`);
+  db.run(`DELETE FROM word_tags WHERE word_id = ${c.word_id}`);
+  db.run(`INSERT INTO word_tags (word_id, tag_id, source_id, added_at, removed_at, removed_reason) SELECT ${c.word_id}, id, 1, '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z', 'report' FROM tags WHERE slug = '旧地名'`);
+  const aliased = dirty();
+  db.run(first);
+  expect(live()).toBe(total - 3);
+  expect(dirty()).toBe(aliased);
+  db.run(`DELETE FROM word_tags WHERE word_id = ${c.word_id}`);
   db.run(first);
   expect(live()).toBe(total - 2);
 
@@ -116,9 +134,7 @@ async function dmime(version: string, rows: string[], digest?: string) {
 }
 
 test("DMiME は版の表示を書き換え、版が変われば語が同じでもタグを作り直す", async () => {
-  const db = new Database(":memory:");
-  db.run(await Bun.file(join(root, "migrations/0001_init.sql")).text());
-  db.run(await Bun.file(join(root, "migrations/0003_dmime.sql")).text());
+  const db = migrated();
   const rows = Array.from({ length: 10 }, (_, i) => `あるふぁ${i}\tα${i}\t名詞`);
   const source = () => (db.query("SELECT notice FROM sources WHERE slug = 'dmime'").get() as { notice: string }).notice;
   const state = () => db.query("SELECT dirty, (SELECT COUNT(*) FROM word_tags WHERE source_id = 3 AND removed_at IS NULL) AS n FROM tags WHERE slug = '医学'").get();
@@ -138,7 +154,7 @@ test("DMiME は版の表示を書き換え、版が変われば語が同じで�
   expect(source()).toContain("版 1.3（");
 
   const broken = await dmime("1.4", rows.slice(0, 1));
-  expect(() => db.run(broken)).toThrow();
+  expect(() => db.run(broken)).toThrow("NOT NULL constraint failed: import_guard.ok");
   expect(state()).toEqual({ dirty: 2, n: 10 });
   expect(source()).toContain("版 1.3（");
 

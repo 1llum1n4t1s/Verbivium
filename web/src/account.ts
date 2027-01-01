@@ -1,6 +1,6 @@
 import { type Category, categoryName } from "./category";
-import { clearDrafts, draftsOf, isSending, sendingSettled } from "./drafts";
-import { ApiFailure, api, date, dateTime, explain, focusLost, forgetMe, h, link, loadConfig, loadMe, type Me, num, POS_LABELS, post, statusText } from "./dom";
+import { draftsOf, endDrafts, endingSettled, isEnding, isSending, markEnding, sendingSettled, settleEnding, whileEnding } from "./drafts";
+import { ApiFailure, api, date, dateTime, explain, focusLost, forgetMe, h, link, loadConfig, loadMe, type Me, num, POS_LABELS, post, statusText, surelyRefused } from "./dom";
 
 export type ReturnTo = "/submit" | "/me";
 
@@ -110,6 +110,7 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
   const body = h("div");
   const path = `/api/site/me/submissions/${encodeURIComponent(batch.batch_id)}`;
 
+  let withdrawing = false;
   const PAGE = 500;
   const draw = (items: Item[]) => {
     const tally = (status: string) => items.filter((item) => item.status === status).length;
@@ -139,7 +140,9 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
       picked.textContent = `選んだ ${num(chosen.size)} 語を取り下げる`;
     };
     const withdraw = async (indexes: number[] | undefined, text: string) => {
-      if (!confirm(text)) return;
+      if (withdrawing || !confirm(text)) return;
+      withdrawing = true;
+      message.textContent = "取り下げています…";
       try {
         const done = await post<{ items: Item[] }>(`${path}/withdraw`, indexes ? { items: indexes } : {});
         draw(done.items);
@@ -147,6 +150,8 @@ function batchPanel(categories: Category[], batch: Batch, failed: (error: unknow
         summary.focus();
       } catch (error) {
         failed(error, message);
+      } finally {
+        withdrawing = false;
       }
     };
     const row = (item: Item) => {
@@ -292,6 +297,7 @@ function batchList(categories: Category[], first: Listing, failed: (error: unkno
 }
 
 export async function mypage(view: HTMLElement) {
+  await endingSettled();
   forgetMe();
   const notice = loginMessage();
   const content = h("div");
@@ -303,7 +309,10 @@ export async function mypage(view: HTMLElement) {
       link("/withdraw", "ログインなしで登録した語の取り下げ"),
     );
 
+  let acting = false;
+  let lost = false;
   const draw = async (me: Me) => {
+    settleEnding(me.logged_in);
     if (!me.logged_in) {
       content.replaceChildren(loginPanel("/me"), anonymous());
       return;
@@ -328,27 +337,55 @@ export async function mypage(view: HTMLElement) {
     const { categories } = await loadConfig();
     const message = h("p", { role: "status" });
     const deleteMessage = h("p", { role: "status" });
-    const act = async (path: string, done: string, at = message) => {
-      let refusal = "";
+    const act = async (path: string, done: string, at = message, unseen = done) => {
+      acting = true;
       try {
-        if (isSending()) at.textContent = "単語の送信が終わるのを待っています…";
+        await finish(path, done, at, unseen);
+      } finally {
+        acting = false;
+      }
+    };
+    const loggedOut = async () => {
+      lost = true;
+      forgetMe();
+      const now = await loadMe().catch(() => {
+        throw new Error("結果を確かめられませんでした。済んでいる場合があります");
+      });
+      return !now.logged_in;
+    };
+    const finish = async (path: string, done: string, at: HTMLElement, unseen: string) => {
+      let outcome = done;
+      const request = async () => {
+        at.textContent = isSending() ? "単語の送信が終わるのを待っています…" : "実行しています…";
         await sendingSettled();
+        at.textContent = "実行しています…";
         forgetMe();
         const now = await loadMe();
-        if (!now.logged_in) refusal = "ログインが切れたため、実行しませんでした";
-        else if (now.user_key !== me.user_key) refusal = "ログインしている利用者が変わったため、実行しませんでした";
+        settleEnding(now.logged_in);
+        if (!now.logged_in) outcome = lost ? "ログインしていません。前の操作が済んでいる場合があります" : "ログインが切れたため、実行しませんでした";
+        else if (now.user_key !== me.user_key) outcome = "ログインしている利用者が変わったため、実行しませんでした";
         else {
-          await post(path, {});
-          clearDrafts();
+          markEnding();
+          try {
+            await post(path, {});
+          } catch (error) {
+            if (surelyRefused(error)) settleEnding(true);
+            if (surelyRefused(error) || !(await loggedOut())) throw error;
+            outcome = unseen;
+          }
+          endDrafts();
         }
+      };
+      try {
+        await whileEnding(request);
       } catch (error) {
         failed(error, at);
         return;
       }
       try {
-        await reload(refusal || done);
+        await reload(outcome);
       } catch {
-        at.textContent = `${refusal || "完了しました"}。画面を読み直してください`;
+        content.replaceChildren(h("p", { role: "alert" }, `${outcome}。画面を読み直してください`));
       }
     };
     const unsent = () => {
@@ -356,6 +393,7 @@ export async function mypage(view: HTMLElement) {
       return saved ? saved.file.length + saved.direct.length : 0;
     };
     const logout = () => {
+      if (acting || isEnding()) return;
       const words = unsent();
       if (words && !confirm(`ログアウトしますか？\n未送信の下書き ${num(words)} 語は消えます。`)) return;
       void act("/api/site/auth/logout", "ログアウトしました");
@@ -376,10 +414,11 @@ export async function mypage(view: HTMLElement) {
           type: "button",
           class: "button danger",
           onclick: () => {
+            if (acting || isEnding()) return;
             const words = unsent();
             const drafted = words ? `\n未送信の下書き ${num(words)} 語も消えます。` : "";
             if (!confirm(`アカウントを削除しますか？この操作は元に戻せません。\n登録した語は残ります（CC0 は撤回できません）。消したい語は先に取り下げてください。${drafted}`)) return;
-            void act("/api/site/me/delete", "アカウントを削除しました", deleteMessage);
+            void act("/api/site/me/delete", "アカウントを削除しました", deleteMessage, "ログインしていません。アカウントの削除は済んでいる場合があります");
           },
         }, "アカウントを削除"),
         deleteMessage,

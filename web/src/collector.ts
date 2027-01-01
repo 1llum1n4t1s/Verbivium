@@ -1,8 +1,8 @@
 import { googleButton, startUrl } from "./account";
 import { type Category, categoryField, categoryName, type Choice, choiceProblem, OTHER, payloadOf, requestName } from "./category";
 import { type Draft, whileSending } from "./drafts";
-import { ApiFailure, UnreadableReply, type Config, date, explain, field, forgetMe, h, link, loadMe, num, PERSONAL, POS_LABELS, posSelect, post, reasonText, turnstile } from "./dom";
-import { parseFile } from "./parser";
+import { ApiFailure, type Config, date, explain, field, forgetMe, h, link, loadMe, num, PERSONAL, POS_LABELS, posSelect, post, reasonText, surelyRefused, turnstile } from "./dom";
+import { ParserUnavailable, parseFile } from "./parser";
 
 export type Kind = "file" | "direct";
 
@@ -110,10 +110,11 @@ export interface Options {
   shared: Choice;
   changed: (now?: boolean) => void;
   owner: string;
+  inDoubt: (on: boolean) => void;
   unconfirmed: () => void;
 }
 
-export function collector({ config, kind, drafts, via, linked, shared, changed, owner, unconfirmed }: Options) {
+export function collector({ config, kind, drafts, via, linked, shared, changed, owner, inDoubt, unconfirmed }: Options) {
   const panel = h("div", { class: "panel" });
   let page = 0;
   let sending = false;
@@ -271,7 +272,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed, 
 
   const focusFrom = (at: number) => {
     const rendered = (d: Draft) => editButtons.has(d);
-    const near = drafts.slice(at).find(rendered) ?? drafts.slice(0, at).reverse().find(rendered);
+    const near = drafts.slice(at).find(rendered) ?? drafts.slice(0, at).findLast(rendered);
     (near ? editButtons.get(near)! : heading).focus();
   };
 
@@ -517,7 +518,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed, 
       touched();
     } catch (error) {
       fileStatus.textContent = "";
-      notes.replaceChildren(h("p", { class: "error", role: "alert" }, `ファイルを読み込めませんでした。${reasonText((error as Error).message)}。IME の辞書ツールで書き出したテキストファイルを選んでください。`));
+      notes.replaceChildren(h("p", { class: "error", role: "alert" }, `ファイルを読み込めませんでした。${reasonText((error as Error).message)}。${error instanceof ParserUnavailable ? "" : "IME の辞書ツールで書き出したテキストファイルを選んでください。"}`));
     }
   };
   file.addEventListener("change", async () => {
@@ -668,10 +669,12 @@ export function collector({ config, kind, drafts, via, linked, shared, changed, 
             const now = await loadMe();
             if (now.logged_in && now.user_key !== owner) throw new Error("ログインしている利用者が変わったため、送りませんでした");
             posted = true;
+            inDoubt(true);
             done = await post<Sent>("/api/site/submissions", { words, via, terms_version: config.terms_version, turnstile_token: verify!.token() });
           } catch (error) {
             attempted = false;
-            if (posted && error instanceof UnreadableReply) {
+            if (posted) inDoubt(false);
+            if (posted && !surelyRefused(error)) {
               message.className = "";
               message.replaceChildren();
               unconfirmed();
@@ -695,6 +698,7 @@ export function collector({ config, kind, drafts, via, linked, shared, changed, 
             return;
           }
           attempted = false;
+          inDoubt(false);
           const turned = done.rejected.map((r) => ({ draft: chosen[r.index]!, code: r.code }));
           const gone = new Set(chosen);
           refused.clear();

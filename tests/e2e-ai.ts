@@ -426,7 +426,17 @@ try {
   const dueStatus = async () => (await items(due.batch_id))[0].status;
   await cron("*/15 * * * *");
   check("月曜を過ぎるまで定期の検査は待つ", chats.length === 0 && (await dueStatus()) === "queued", chats.length);
+  const stale = (days: number) => `strftime('%Y-%m-%dT%H:%M:%SZ','now','-${days} days')`;
+  const swept = (name: string, days: number, status = "rejected") =>
+    `INSERT INTO submissions (batch_id, idx, withdraw_token_hash, reading, surface, pos, tags, category_request, terms_version, status, via, created_at, source_hash) VALUES ('${name}', 0, 'account', 'てすと', '${name}', 'noun', '["アニメ"]', '希望', 'x', '${status}', '', ${stale(days)}, 'ip'); INSERT INTO reports (word_id, reason, source_hash, status, created_at) SELECT MIN(id), '${name}', 'ip', 'closed', ${stale(days)} FROM words; INSERT INTO sessions (token_hash, user_id, created_at, expires_at) SELECT '${name}', MIN(id), ${stale(days)}, strftime('%Y-%m-%dT%H:%M:%SZ','now','${days > 90 ? "-" : "+"}1 hour') FROM users;`;
+  await sql(swept("sweptold", 91) + swept("sweptnew", 89) + swept("sweptkept", 91, "accepted"));
   await cron("0 0 * * MON");
+  const remains = await query("SELECT reading, surface, tags, category_request, source_hash FROM submissions WHERE batch_id LIKE 'swept%' ORDER BY batch_id");
+  check("90 日を過ぎた却下の内容と IP のハッシュだけを消す", equal(remains, [{ reading: "てすと", surface: "sweptkept", tags: '["アニメ"]', category_request: "希望", source_hash: null }, { reading: "てすと", surface: "sweptnew", tags: '["アニメ"]', category_request: "希望", source_hash: "ip" }, { reading: "", surface: "", tags: "[]", category_request: null, source_hash: null }]), remains);
+  const sweptReports = await query("SELECT reason, source_hash FROM reports WHERE reason LIKE 'swept%' ORDER BY reason");
+  check("90 日を過ぎた指摘の IP のハッシュだけを消す", equal(sweptReports, [{ reason: "sweptkept", source_hash: null }, { reason: "sweptnew", source_hash: "ip" }, { reason: "sweptold", source_hash: null }]), sweptReports);
+  const sweptSessions = await query("SELECT token_hash FROM sessions WHERE token_hash LIKE 'swept%'");
+  check("期限の切れたセッションだけを消す", equal(sweptSessions, [{ token_hash: "sweptnew" }]), sweptSessions);
   check("週次の掃除は尋ねない", chats.length === 0 && (await dueStatus()) === "queued", chats.length);
   await sql(`UPDATE submissions SET created_at = ${aged} WHERE batch_id = '${id(due.batch_id)}'`);
   await cron("*/15 * * * *");

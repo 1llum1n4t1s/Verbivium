@@ -12,6 +12,7 @@ pub struct ApiError {
     pub status: u16,
     pub code: &'static str,
     pub detail: String,
+    pub allow: Option<&'static str>,
 }
 
 impl ApiError {
@@ -20,6 +21,14 @@ impl ApiError {
             status,
             code,
             detail: detail.into(),
+            allow: None,
+        }
+    }
+
+    pub fn not_allowed(allow: &'static str) -> ApiError {
+        ApiError {
+            allow: Some(allow),
+            ..ApiError::new(405, "invalid_request", "この方法は使えません")
         }
     }
 
@@ -173,6 +182,9 @@ pub fn problem(error: &ApiError) -> worker::Result<Response> {
     headers.set("Cache-Control", "no-store")?;
     if error.status == 429 {
         headers.set("Retry-After", "60")?;
+    }
+    if let Some(allow) = error.allow {
+        headers.set("Allow", allow)?;
     }
     Ok(Response::from_bytes(value.to_string().into_bytes())?
         .with_status(error.status)

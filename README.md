@@ -32,13 +32,13 @@ bun run build
 bun run db:local
 ```
 
-`.dev.vars` を作る（Git には入れない）。Turnstile の値は Cloudflare が公開しているテスト用の鍵。
+`.dev.vars` を作る（Git には入れない）。Turnstile の値は Cloudflare が公開しているテスト用の鍵。下の `ADMIN_TOKEN` の値は、通しの確認が送る固定値。手元だけで使い、本番には別の値を入れる。
 
 ```
 TURNSTILE_SITE_KEY=1x00000000000000000000AA
 TURNSTILE_SECRET=1x0000000000000000000000000000000AA
 IP_HASH_KEY=（手元だけの 32 文字以上の文字列）
-ADMIN_TOKEN=（手元だけの 32 文字以上の文字列）
+ADMIN_TOKEN=local-development-only-admin-token-0001
 FILES_BASE_URL=/files
 AI_CHECK=accept
 SUBMISSIONS=on

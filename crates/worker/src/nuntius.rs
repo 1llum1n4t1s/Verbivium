@@ -14,6 +14,7 @@ use crate::write::secret;
 const MODEL: &str = "haiku";
 const MAX_TOKENS: u32 = 8000;
 const TIMEOUT: Duration = Duration::from_secs(90);
+const TIMED_OUT: u16 = 504;
 
 #[derive(Deserialize)]
 pub struct Reply {
@@ -131,7 +132,12 @@ async fn post<T: DeserializeOwned>(
         Either::Left((result, _)) => Ok(result?),
         Either::Right(_) => {
             controller.abort();
-            Err(unavailable("Nuntius の応答がありません"))
+            Ok(Answer {
+                status: TIMED_OUT,
+                model: String::new(),
+                value: None,
+                refusal: None,
+            })
         }
     }
 }

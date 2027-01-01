@@ -234,7 +234,7 @@ const order = (on: Device): Format[] => (on === "mac" ? ["google", "atok", "micr
 const recommended = (on: Device): Format | null => (on === "windows" ? "microsoft-ime" : on === "mac" ? "google" : null);
 
 function formatButtons(release: Release, on: Device, guides: Map<string, HTMLDetailsElement>, below: Node[] = []): Node[] {
-  const parts = (format: string) => release.files.filter((f) => f.format === format).length;
+  const parts = (format: string) => release.files.filter((f) => f.format === format && f.word_count > 0).length;
   const status = h("p", { class: "download-status", role: "status" });
   const started = (format: string) => {
     const guide = guides.get(format);
@@ -250,7 +250,7 @@ function formatButtons(release: Release, on: Device, guides: Map<string, HTMLDet
       { class: "formats" },
       order(on).flatMap((format) =>
         release.files
-          .filter((f) => f.format === format)
+          .filter((f) => f.format === format && f.word_count > 0)
           .map((file) =>
             button(
               file,
@@ -328,7 +328,7 @@ function downloadPanel(slug: string, version: number, counts: Record<string, { w
   const copyButton = (kind: string) => link(`${tagPath(slug)}/copy`, "1 語ずつコピーして iPhone・iPad に入れる", kind);
   const heading = h("h2", { id: "download-heading", tabIndex: -1 }, "ダウンロード");
   const guides = new Map(
-    order(on).map((format) => [
+    order(on).filter((format) => releases.some((r) => r.files.some((f) => f.format === format && f.word_count > 0))).map((format) => [
       format,
       h(
         "details",
