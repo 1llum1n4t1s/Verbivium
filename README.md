@@ -10,7 +10,7 @@ IME のユーザー辞書を共有するサービス。設計は [DESIGN.md](DES
 - 単語を登録する: Google でログインし、1 語ずつ入力するか、IME から書き出したファイルを読み込む。語は CC0 1.0 で公開される。反映は週 1 回の検査の後。
 - アプリから使う: 読み取りの API は `https://verbivium.com/api/v1/`（[契約](docs/design/public-api.md)、[エンドポイント](docs/design/api-endpoints.md)）。
 
-ライセンスは語のまとまりごとに違う。辞書の画面の「ライセンスと出典を見る」か、ZIP の `LICENSE.txt` と `SOURCES.txt` で確かめる。
+ライセンスは語のまとまりごとに違う。辞書の画面の「ライセンスと出典を見る」か、ZIP の `LICENSE.txt` と `SOURCES.txt` で確かめる。このリポジトリのコードは [MIT ライセンス](LICENSE)で、辞書の語には適用されない。
 
 ## 構成
 
