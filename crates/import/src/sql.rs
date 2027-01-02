@@ -5,6 +5,7 @@ use verbivium_core::Word;
 pub struct Target {
     pub source: i64,
     pub tag: &'static str,
+    pub child: fn(&Word) -> Option<&'static str>,
     pub notice: Option<Notice>,
 }
 
@@ -24,11 +25,19 @@ pub fn generate(words: &BTreeSet<Word>, target: &Target) -> String {
     let words: Vec<&Word> = words.iter().collect();
     let mut sql = String::from("DELETE FROM import_staging;\nDELETE FROM import_guard;\n");
     let source = target.source;
-    let tag = quote(target.tag);
-    for chunk in words.chunks(ROWS_PER_STATEMENT) {
+    let rows: Vec<(&Word, &str)> = words
+        .iter()
+        .flat_map(|&word| {
+            std::iter::once(target.tag)
+                .chain((target.child)(word))
+                .map(move |tag| (word, tag))
+        })
+        .collect();
+    for chunk in rows.chunks(ROWS_PER_STATEMENT) {
         let values: Vec<String> = chunk
             .iter()
-            .map(|word| {
+            .map(|(word, tag)| {
+                let tag = quote(tag);
                 format!(
                     "({},{},{},{tag},{tag})",
                     quote(&word.reading),
@@ -47,7 +56,7 @@ pub fn generate(words: &BTreeSet<Word>, target: &Target) -> String {
     let reported = |table: &str| {
         format!(
             "EXISTS (SELECT 1 FROM word_tags r WHERE r.word_id = {table}.word_id AND r.removed_reason = 'report' \
-AND COALESCE((SELECT alias_of FROM tags WHERE id = r.tag_id), r.tag_id) = COALESCE((SELECT alias_of FROM tags WHERE id = {table}.tag_id), {table}.tag_id))"
+AND COALESCE((SELECT alias_of FROM tags WHERE id = r.tag_id), r.tag_id) IN (COALESCE((SELECT alias_of FROM tags WHERE id = {table}.tag_id), {table}.tag_id), (SELECT parent_id FROM tags WHERE id = {table}.tag_id)))"
         )
     };
     let (reported_s, reported) = (reported("s"), reported("import_staging"));

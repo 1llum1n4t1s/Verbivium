@@ -66,7 +66,7 @@ bun run dev
 
 ## 郵便番号の取込
 
-日本郵便の `utf_ken_all.zip` を `data/jp-post/` に展開してから実行する。末尾の数字は都道府県コード（省くと全国）。どれも「地名」カテゴリに入る。全国を取り込んだ後に 1 県だけを流すと、件数が大きく減るので失敗する。
+日本郵便の `utf_ken_all.zip` を `data/jp-post/` に展開してから実行する。末尾の数字は都道府県コード（省くと全国）。どれも「地名」と、その子の「日本の地名」に入る。全国を取り込んだ後に 1 県だけを流すと、件数が大きく減るので失敗する。
 
 ```powershell
 cargo run --release -p verbivium-import -- data/jp-post/utf_ken_all.csv data/jp-post/import-13.sql 13
@@ -80,7 +80,7 @@ node_modules/.bin/wrangler.exe d1 execute verbivium --local --file data/jp-post/
 
 ## DMiME（医学用語）の取込
 
-[DMiME](https://github.com/c-colloid/DMiME)（GPL-2.0-only）の語は「医学」カテゴリに入る。利用者の投稿（CC0）とは混ぜず、`gpl` のまとまりとして配る。ZIP には GPL-2.0 の全文（`crates/core/licenses/GPL-2.0.txt`）を同梱する。
+[DMiME](https://github.com/c-colloid/DMiME)（GPL-2.0-only）の語は「医学」カテゴリに入り、表記の語尾で分かるものは子のカテゴリ（病名・症状、医薬品、検査・治療、解剖・生理）にも入る。利用者の投稿（CC0）とは混ぜず、`gpl` のまとまりとして配る。ZIP には GPL-2.0 の全文（`crates/core/licenses/GPL-2.0.txt`）を同梱する。
 
 目録と TSV を `data/dmime/` に取得する。
 
@@ -103,7 +103,7 @@ cargo run --release -p verbivium-import -- dmime data/dmime/dmime-manifest.json 
 node_modules/.bin/wrangler.exe d1 execute verbivium --local --file data/dmime/import.sql
 ```
 
-本番には、先に移行（`migrations/0003_dmime.sql`）と配信を済ませる（下の「本番への反映」）。古い Worker は `gpl` の語を版に入れない。取込の前に「医学」カテゴリを確かめる。行が無いか、`status` が `public` で `alias_of` と `parent_id` が空ならよい（それ以外は、取り込んでも公開されない）。取込先は最上位のカテゴリに限る（取込は親のカテゴリに語を足さない）。
+本番には、先に移行（`migrations/0003_dmime.sql`）と配信を済ませる（下の「本番への反映」）。古い Worker は `gpl` の語を版に入れない。取込の前に「医学」カテゴリを確かめる。行が無いか、`status` が `public` で `alias_of` と `parent_id` が空ならよい（それ以外は、取り込んでも公開されない）。子のカテゴリは移行 `0008_subcategories.sql` が作る。取込の前に、6 つの子が `public` で `alias_of` が空、親が「地名」か「医学」であることも確かめる。
 
 ```powershell
 node_modules/.bin/wrangler.exe d1 execute verbivium --remote --command "SELECT slug, status, alias_of, parent_id FROM tags WHERE slug = '医学'"

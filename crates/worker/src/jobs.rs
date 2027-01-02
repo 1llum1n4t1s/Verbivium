@@ -103,7 +103,7 @@ pub async fn cleanup(env: &Env) -> Result<()> {
     let db = env.d1("DB")?;
     db.batch(vec![
         statement(&db, "UPDATE submissions SET source_hash = NULL WHERE source_hash IS NOT NULL AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-90 days')", &[])?,
-        statement(&db, "UPDATE submissions SET reading = '', surface = '', tags = '[]', category_request = NULL WHERE status = 'rejected' AND (tags <> '[]' OR category_request IS NOT NULL) AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-90 days')", &[])?,
+        statement(&db, "UPDATE submissions SET reading = '', surface = '', tags = '[]', category_request = NULL, check_result = json_remove(check_result, '$.tags') WHERE status = 'rejected' AND (tags <> '[]' OR category_request IS NOT NULL) AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-90 days')", &[])?,
         statement(&db, "UPDATE reports SET source_hash = NULL WHERE source_hash IS NOT NULL AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ','now','-90 days')", &[])?,
         statement(&db, "DELETE FROM sessions WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ','now')", &[])?,
     ])
@@ -349,7 +349,10 @@ pub fn bring_any_forward<T>(rest: &mut VecDeque<T>) {
 async fn review_all(env: &Env, db: &D1Database, pending: &[Pending], run: &mut Run) -> Result<()> {
     let categories = categories::load(db).await?.list;
     let items: Vec<Item> = pending.iter().map(|p| p.item(&categories)).collect();
-    let mut bundles = Bundles::new(&items);
+    let labels: Vec<String> = (0..categories.len())
+        .map(|i| category::label(&categories, i))
+        .collect();
+    let mut bundles = Bundles::new(&items, &labels);
     let mut errors = 0;
     let mut failed = None;
     let mut unanswered = Vec::new();
@@ -357,7 +360,7 @@ async fn review_all(env: &Env, db: &D1Database, pending: &[Pending], run: &mut R
         if run.exhausted() {
             break;
         }
-        let message = review::user_message(&items[range.clone()]);
+        let message = review::user_message(&items[range.clone()], &labels);
         let reply = match run.ask(env, review::SYSTEM, &message).await {
             Ok(reply) => reply,
             Err(failure) => {
@@ -382,11 +385,16 @@ async fn review_all(env: &Env, db: &D1Database, pending: &[Pending], run: &mut R
         };
         errors = 0;
         let target = &pending[range.clone()];
-        match review::parse(&reply.text, reply.stop_reason.as_deref(), target.len()) {
+        match review::parse(
+            &reply.text,
+            reply.stop_reason.as_deref(),
+            target.len(),
+            labels.len(),
+        ) {
             Some(verdicts) => {
                 run.unusable = 0;
                 let verdicts: Vec<Option<Verdict>> = verdicts.into_iter().map(Some).collect();
-                apply(db, target, &verdicts, &reply.model).await?;
+                apply(db, target, &verdicts, &reply.model, &categories).await?;
             }
             None if range.len() > 1 => {
                 run.unusable += 1;
@@ -394,13 +402,20 @@ async fn review_all(env: &Env, db: &D1Database, pending: &[Pending], run: &mut R
             }
             None => {
                 run.unusable += 1;
-                apply(db, target, &[None], &reply.model).await?;
+                apply(db, target, &[None], &reply.model, &categories).await?;
             }
         }
     }
     if let Some(by) = &run.answered_by {
         for index in unanswered {
-            apply(db, std::slice::from_ref(&pending[index]), &[None], by).await?;
+            apply(
+                db,
+                std::slice::from_ref(&pending[index]),
+                &[None],
+                by,
+                &categories,
+            )
+            .await?;
         }
     }
     failed.map_or(Ok(()), Err)
@@ -411,6 +426,7 @@ async fn apply(
     target: &[Pending],
     verdicts: &[Option<Verdict>],
     by: &str,
+    categories: &[Category],
 ) -> Result<()> {
     let ids_of = |wanted: Option<Verdict>| -> Vec<i64> {
         target
@@ -427,22 +443,35 @@ async fn apply(
     let mut accepted = ids_of(Some(Verdict::Accept));
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
+    let mut moved = Vec::new();
     for (p, verdict) in target.iter().zip(verdicts) {
-        if let Some(Verdict::FixPos(pos)) = verdict {
-            if p.pos == Pos::ShortReading.as_str() {
-                unfixable.push(p.id);
-            } else {
-                if pos.as_str() != p.pos {
-                    fixed.push(json!([p.id, pos.as_str(), p.pos]));
-                }
-                accepted.push(p.id);
+        let (to, pos) = match *verdict {
+            Some(Verdict::FixPos(pos)) => (None, Some(pos)),
+            Some(Verdict::Move(to, pos)) => (Some(to), pos),
+            _ => continue,
+        };
+        if pos.is_some() && p.pos == Pos::ShortReading.as_str() {
+            unfixable.push(p.id);
+            continue;
+        }
+        if let Some(pos) = pos.filter(|pos| pos.as_str() != p.pos) {
+            fixed.push(json!([p.id, pos.as_str(), p.pos]));
+        }
+        if let Some(to) = to {
+            let from: Vec<String> = serde_json::from_str(&p.tags).unwrap_or_default();
+            let into = [&categories[to].slug];
+            if from.iter().ne(into) {
+                moved.push(json!([p.id, into, from]));
             }
         }
+        accepted.push(p.id);
     }
     let has_fixed = !fixed.is_empty();
     let fixed = text(&json!(fixed).to_string());
-    let fixed_ids = "id IN (SELECT json_extract(value, '$[0]') FROM json_each(?1))";
-    let fixed_pos = |index: u8| {
+    let has_moved = !moved.is_empty();
+    let moved = text(&json!(moved).to_string());
+    let changed_ids = "id IN (SELECT json_extract(value, '$[0]') FROM json_each(?1))";
+    let changed = |index: u8| {
         format!(
             "(SELECT json_extract(value, '$[{index}]') FROM json_each(?1) WHERE json_extract(value, '$[0]') = submissions.id)"
         )
@@ -451,26 +480,40 @@ async fn apply(
         statements.push(statement(
             db,
             &format!(
-                "UPDATE submissions SET pos = {} WHERE status = 'queued' AND {fixed_ids}",
-                fixed_pos(1)
+                "UPDATE submissions SET pos = {} WHERE status = 'queued' AND {changed_ids}",
+                changed(1)
             ),
             std::slice::from_ref(&fixed),
+        )?);
+    }
+    if has_moved {
+        statements.push(statement(
+            db,
+            &format!(
+                "UPDATE submissions SET tags = {} WHERE status = 'queued' AND {changed_ids}",
+                changed(1)
+            ),
+            std::slice::from_ref(&moved),
         )?);
     }
     if !accepted.is_empty() {
         statements.extend(accept(db, &accepted, by)?);
     }
-    if has_fixed {
-        statements.push(statement(
-            db,
-            &format!(
-                "UPDATE submissions SET check_result = json_set(COALESCE(check_result, '{{}}'), '$.pos', {}) WHERE {fixed_ids} AND pos = {} \
-                 AND (status = 'accepted' AND json_extract(check_result, '$.v') = 'ok' OR status = 'rejected' AND reject_code IN ('hidden', 'invalid_category') AND check_result IS NULL)",
-                fixed_pos(2),
-                fixed_pos(1)
-            ),
-            &[fixed],
-        )?);
+    for (present, rows, column, value) in [
+        (has_fixed, &fixed, "pos", changed(2)),
+        (has_moved, &moved, "tags", format!("json({})", changed(2))),
+    ] {
+        if present {
+            statements.push(statement(
+                db,
+                &format!(
+                    "UPDATE submissions SET check_result = json_set(COALESCE(check_result, '{{}}'), '$.{column}', {value}) WHERE {changed_ids} AND {column} = {} \
+                     AND (status = 'accepted' AND json_extract(check_result, '$.v') = 'ok' OR status = 'rejected' AND reject_code IN ('hidden', 'invalid_category') AND json_extract(check_result, '$.v') IS NULL)",
+                    changed(1)
+                ),
+                std::slice::from_ref(rows),
+            )?);
+        }
     }
     if !unfixable.is_empty() {
         statements.push(statement(
@@ -490,6 +533,7 @@ async fn apply(
     for code in [
         "invalid_reading",
         "invalid_pos",
+        "invalid_category",
         "personal_info",
         "inappropriate",
     ] {

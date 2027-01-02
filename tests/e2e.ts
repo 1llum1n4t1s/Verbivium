@@ -56,7 +56,7 @@ await cron("*/5 * * * *");
 const tags = await call("/api/v1/tags?limit=200");
 const place = tags.body.items?.find((t: any) => t.slug === "地名");
 check("タグ一覧", tags.status === 200 && place?.latest_version === 1 && place.word_count > 0 && place.parent === null, tags.body);
-const seeded = ["ff14", "it", "vtuber", "アニメ", "ゲーム", "スポーツ", "医学", "地名", "音楽", "顔文字", "法律", "漫画", "鉄道", "人名"].sort();
+const seeded = ["ff14", "it", "vtuber", "アニメ", "ゲーム", "スポーツ", "医学", "地名", "音楽", "顔文字", "法律", "漫画", "鉄道", "人名", "日本の地名", "海外の地名", "病名・症状", "医薬品", "検査・治療", "解剖・生理"].sort();
 check("移行で入るカテゴリ（別名は一覧に出ない）", equal(tags.body.items.map((t: any) => t.slug).sort(), seeded), tags.body.items.map((t: any) => t.slug));
 const config = await call("/api/site/config");
 const category = (slug: string, list: any[] = config.body.categories) => list?.find((c: any) => c.slug === slug);
@@ -560,7 +560,7 @@ for (const [name, slug, to, reason] of [
   ["無い統合先", "old-game", "nothing", "ありません"],
   ["自分自身", "old-game", "old-game", "同じタグ"],
   ["公開していない統合先", "old-game", "未公開", "公開していない"],
-  ["取込元の語があるタグ", "地名", "new-game", "取込元"],
+  ["取込元の語があるタグ", "日本の地名", "海外の地名", "取込元"],
   ["子のあるタグ", "ゲーム", "new-game", "子のある"],
   ["子から最上位へ", "ff14", "new-game", "親が違う"],
   ["最上位から子へ", "new-game", "ff14", "親が違う"],

@@ -39,12 +39,28 @@ export const apiTag = (slug: string) => `/api/v1${tagPath(slug)}`;
 function pager<T>(
   url: (cursor: string) => string,
   render: (item: T) => Node,
-  options: { cloud?: boolean; empty?: () => Node | string } = {},
+  options: { cloud?: boolean; empty?: () => Node | string; nest?: (item: T) => { key: string; parent?: string } } = {},
 ): HTMLElement {
   const list = h("ul", { class: options.cloud ? "list cloud" : "list" });
   const status = h("div", { role: "status", tabIndex: -1 });
   let cursor = "";
   const more = h("button", { type: "button", class: "button", hidden: true }, "続きを表示");
+  const rows = new Map<string, HTMLLIElement>();
+  const waiting: { row: HTMLLIElement; parent: string }[] = [];
+  const place = (item: T) => {
+    const row = h("li", {}, render(item));
+    const at = options.nest?.(item);
+    if (at) rows.set(at.key, row);
+    if (at?.parent) waiting.push({ row, parent: at.parent });
+    return row;
+  };
+  const nestWaiting = () => {
+    for (const { row, parent } of waiting.splice(0)) {
+      const into = rows.get(parent);
+      if (!into) waiting.push({ row, parent });
+      else (into.querySelector(":scope > ul") ?? into.appendChild(h("ul", { class: "nested" }))).append(row);
+    }
+  };
   const focusable = (row: Element | null | undefined) => row?.querySelector<HTMLElement>("a, button");
   const load = async () => {
     const held = document.activeElement === more;
@@ -53,8 +69,9 @@ function pager<T>(
     status.replaceChildren(h("p", { class: "loading" }, "読み込み中…"));
     try {
       const page = await api<Page<T>>(url(cursor));
-      const added = page.items.map((item) => h("li", {}, render(item)));
+      const added = page.items.map(place);
       list.append(...added);
+      nestWaiting();
       first = focusable(added[0]);
       cursor = page.next_cursor ?? "";
       more.hidden = !page.next_cursor;
@@ -86,12 +103,13 @@ export function home(view: HTMLElement) {
           h(
             "a",
             { href: tagPath(tag.slug), class: "button", "data-size": sizeOf(tag.word_count ?? 0) },
-            h("span", {}, pathName(tag.parent?.name, tag.name)),
+            h("span", {}, tag.parent ? h("span", { class: "prefix" }, pathName(tag.parent.name, "")) : null, tag.name),
             " ",
             h("span", { class: "count" }, tag.word_count ? [`${num(tag.word_count)} 語`, tag.updated_at ? `更新日 ${date(tag.updated_at)}` : ""].filter(Boolean).join("・") : "準備中"),
           ),
         {
           cloud: true,
+          nest: (tag) => ({ key: tag.slug, parent: tag.parent?.slug }),
           empty: () =>
             h(
               "div",

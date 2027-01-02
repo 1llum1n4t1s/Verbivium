@@ -9,6 +9,76 @@ use crate::sql;
 const SOURCE: i64 = 3;
 const TAG: &str = "医学";
 const LICENSE: &str = "GPL-2.0-only";
+const CHILDREN: [(&str, &[&str]); 4] = [
+    (
+        "病名・症状",
+        &[
+            "症",
+            "病",
+            "炎",
+            "癌",
+            "がん",
+            "腫",
+            "症候群",
+            "障害",
+            "不全",
+            "中毒",
+            "骨折",
+            "麻痺",
+            "潰瘍",
+            "奇形",
+            "痛",
+            "梗塞",
+            "腫瘍",
+            "損傷",
+            "熱傷",
+            "出血",
+            "膿瘍",
+            "疾患",
+            "脱臼",
+            "ヘルニア",
+            "貧血",
+            "狭窄",
+            "結核",
+            "捻挫",
+        ],
+    ),
+    (
+        "医薬品",
+        &[
+            "薬",
+            "剤",
+            "錠",
+            "マイシン",
+            "シリン",
+            "ワクチン",
+            "注射液",
+            "軟膏",
+            "細粒",
+            "シロップ",
+            "点眼液",
+            "クリーム",
+        ],
+    ),
+    (
+        "検査・治療",
+        &["術", "療法", "検査", "造影", "撮影", "切除", "移植"],
+    ),
+    (
+        "解剖・生理",
+        &[
+            "筋", "神経", "動脈", "静脈", "骨", "腺", "靱帯", "反射", "細胞", "心臓", "肝臓",
+            "腎臓",
+        ],
+    ),
+];
+
+fn child(word: &Word) -> Option<&'static str> {
+    CHILDREN
+        .iter()
+        .find(|(_, endings)| endings.iter().any(|end| word.surface.ends_with(end)))
+        .map(|(name, _)| *name)
+}
 
 #[derive(Debug, Default)]
 pub struct Extracted {
@@ -141,6 +211,7 @@ fn target(manifest: &Manifest) -> sql::Target {
     sql::Target {
         source: SOURCE,
         tag: TAG,
+        child,
         notice: Some(sql::Notice { marker, text }),
     }
 }

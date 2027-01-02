@@ -9,6 +9,7 @@ mod sql;
 const JP_POST: sql::Target = sql::Target {
     source: 2,
     tag: "地名",
+    child: |_| Some("日本の地名"),
     notice: None,
 };
 

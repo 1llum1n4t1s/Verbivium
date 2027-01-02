@@ -37,7 +37,7 @@ const CODES: Record<string, { reason: string; action: string }> = {
   invalid_reading: { reason: "よみが単語の読み方に合いません", action: "よみを直して、登録し直してください" },
   invalid_pos: { reason: "品詞が語に合いません", action: "品詞を直して、登録し直してください" },
   inappropriate: { reason: "単語か、カテゴリとの組み合わせに、公開できない内容があります", action: "この内容は公開できません" },
-  invalid_category: { reason: "カテゴリか、希望の名前が使えません", action: "一覧から選び直すか、希望の名前を直して登録し直してください" },
+  invalid_category: { reason: "カテゴリが語に合わないか、希望の名前が使えません", action: "一覧から選び直すか、希望の名前を直して登録し直してください" },
   invalid_tags: { reason: "カテゴリの指定が正しくありません", action: "カテゴリを選んで、登録し直してください" },
   duplicate: { reason: "同じカテゴリに、すでに同じ語があります", action: "追加の対応は要りません" },
   hidden: { reason: "この語は非公開になりました", action: "公開が必要なら、内容を直して登録し直してください" },

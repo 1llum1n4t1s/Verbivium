@@ -18,7 +18,7 @@ use crate::reports::canonical;
 
 const ACCOUNT: &str = "account";
 
-pub const TERMS_VERSION: &str = "2026-12-20.1";
+pub const TERMS_VERSION: &str = "2027-01-02";
 const MAX_REPORTS_PER_DAY: i64 = 20;
 const REPORT_REPEAT_DAYS: i64 = 30;
 pub const MAX_BATCH: usize = 50_000;
@@ -460,7 +460,7 @@ pub async fn withdraw_batch(
         )?,
         statement(
             db,
-            "UPDATE submissions SET reading = '', surface = '', tags = '[]', category_request = NULL WHERE batch_id = ?1 AND status = 'withdrawn'",
+            "UPDATE submissions SET reading = '', surface = '', tags = '[]', category_request = NULL, check_result = json_remove(check_result, '$.tags') WHERE batch_id = ?1 AND status = 'withdrawn'",
             &batch,
         )?,
     ])

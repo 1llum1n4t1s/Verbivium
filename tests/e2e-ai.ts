@@ -25,7 +25,7 @@ let failAfter: number | undefined;
 let order: string[] = [];
 let whileJudging: (() => Promise<unknown>) | undefined;
 let reportAsks: any[] = [];
-const CODES = ["hold", "reading", "pos", "private", "offensive"];
+const CODES = ["hold", "reading", "pos", "private", "offensive", "category"];
 const reply = (text: string) => Response.json({ text, stopReason: "end_turn" }, { headers: { "x-hikyaku-model": "anthropic/test" } });
 const judgePoint = (surface: string, point: any) => {
   const category = point.kind === "category";
@@ -82,13 +82,14 @@ const fake = Bun.serve({
     if (classifying) return reasoned(data.request.startsWith("samereason"), decide(data));
     if (reporting) return reply(decideReport(data));
     const { items } = data;
+    const moveTo = (name: string) => data.categories.find((c: any) => c.name === name)?.n;
     return reasoned(
       items.some((i: any) => i.surface.startsWith("reason")),
       items.some((i: any) => i.surface.includes("broken"))
         ? "判定できません"
         : items
             .slice(0, items.some((i: any) => i.surface.startsWith("partial")) && items.length > 1 ? 1 : items.length)
-            .map((i: any) => `${i.n} ${i.surface.startsWith("fixpos") ? "fix proper-noun" : CODES.find((c) => i.surface.startsWith(c)) ?? "ok"}`).join("\n"),
+            .map((i: any) => `${i.n} ${i.surface.startsWith("movechild") ? `move ${moveTo("ゲーム › FF14")} proper-noun` : i.surface.startsWith("moveword") ? `move ${moveTo("人名 › VTuber")}` : i.surface.startsWith("fixpos") ? "fix proper-noun" : CODES.find((c) => i.surface.startsWith(c)) ?? "ok"}`).join("\n"),
     );
   },
 });
@@ -179,14 +180,35 @@ try {
   const ran = await post("/api/site/admin/review", {}, ADMIN);
   check("手動の検査で判定する", ran.status === 200 && (await items(manual.batch_id))[0].status === "accepted", ran);
 
-  const all = await submit("okword", "holdword", "readingword", "posword", "privateword", "offensiveword");
+  const all = await submit("okword", "holdword", "readingword", "posword", "privateword", "offensiveword", "categoryword");
   await review();
   const judged = await items(all.batch_id);
-  check("受け入れ・保留・却下", judged.map((i: any) => `${i.status}:${i.code ?? ""}`).join() === "accepted:,queued:,rejected:invalid_reading,rejected:invalid_pos,rejected:personal_info,rejected:inappropriate", judged);
+  check("受け入れ・保留・却下", judged.map((i: any) => `${i.status}:${i.code ?? ""}`).join() === "accepted:,queued:,rejected:invalid_reading,rejected:invalid_pos,rejected:personal_info,rejected:inappropriate,rejected:invalid_category", judged);
   const stored = await rowsOf(all.batch_id);
   check("保留は held で理由を持たない", stored[1].status === "held" && stored[1].reject_code === null, stored);
   check("判定役の記録", stored[0].check_result === '{"by":"anthropic/test","v":"ok"}', stored);
   check("DB の id や投稿元は送らない", Object.keys(chats[0][0]).sort().join() === "category,n,pos,reading,surface", chats[0][0]);
+
+  const moving = await send([
+    { surface: "moveword", category: "アニメ" },
+    { surface: "movechildword", category: "アニメ" },
+  ]);
+  await review();
+  const movedRows = await rowsOf(moving.batch_id);
+  check("カテゴリ違いの語は移して受け入れる", movedRows.every((r) => r.status === "accepted") && movedRows[0].tags === '["vtuber"]' && movedRows[0].check_result === '{"by":"anthropic/test","v":"ok","tags":["アニメ"]}', movedRows);
+  check("移すときに品詞も直す", movedRows[1].tags === '["ff14"]' && movedRows[1].check_result === '{"by":"anthropic/test","v":"ok","pos":"noun","tags":["アニメ"]}', movedRows);
+  const placed = await query(`SELECT w.surface, t.slug FROM words w JOIN word_tags wt ON wt.word_id = w.id AND wt.removed_at IS NULL JOIN tags t ON t.id = wt.tag_id WHERE w.surface IN ('moveword', 'movechildword') ORDER BY w.surface, t.slug`);
+  check("移した先と親に入り、元には入らない", equal(placed.map((r) => `${r.surface}:${r.slug}`).sort(), ["movechildword:ff14", "movechildword:ゲーム", "moveword:vtuber", "moveword:人名"].sort()), placed);
+
+  await post(`/api/site/me/submissions/${moving.batch_id}/withdraw`, {}, { Cookie: session });
+  const cleared = await rowsOf(moving.batch_id);
+  check("取り下げたら投稿のカテゴリも残さない", cleared.every((r) => r.status === "withdrawn" && !r.check_result?.includes("tags")), cleared);
+
+  await sql("INSERT INTO words (reading, surface, pos) VALUES ('てすと', 'movechildgone', 'proper-noun'); INSERT INTO word_tags (word_id, tag_id, source_id, added_at, removed_at, removed_reason) SELECT w.id, t.id, 1, '2027-01-01T00:00:00Z', '2027-01-01T00:00:00Z', 'report' FROM words w, tags t WHERE w.surface = 'movechildgone' AND t.slug = 'ff14'");
+  const gonePair = await send([{ surface: "movechildgone", category: "アニメ" }]);
+  await review();
+  const blocked = await rowsOf(gonePair.batch_id);
+  check("外した先へは移さず、元の品詞とカテゴリを残す", blocked[0].status === "rejected" && blocked[0].reject_code === "invalid_category" && blocked[0].check_result === '{"pos":"noun","tags":["アニメ"]}', blocked);
 
   const fixing = await send([
     { surface: "fixposword", category: "アニメ" },
