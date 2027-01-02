@@ -39,28 +39,12 @@ export const apiTag = (slug: string) => `/api/v1${tagPath(slug)}`;
 function pager<T>(
   url: (cursor: string) => string,
   render: (item: T) => Node,
-  options: { cloud?: boolean; empty?: () => Node | string; nest?: (item: T) => { key: string; parent?: string } } = {},
+  options: { cloud?: boolean; empty?: () => Node | string } = {},
 ): HTMLElement {
   const list = h("ul", { class: options.cloud ? "list cloud" : "list" });
   const status = h("div", { role: "status", tabIndex: -1 });
   let cursor = "";
   const more = h("button", { type: "button", class: "button", hidden: true }, "続きを表示");
-  const rows = new Map<string, HTMLLIElement>();
-  const waiting: { row: HTMLLIElement; parent: string }[] = [];
-  const place = (item: T) => {
-    const row = h("li", {}, render(item));
-    const at = options.nest?.(item);
-    if (at) rows.set(at.key, row);
-    if (at?.parent) waiting.push({ row, parent: at.parent });
-    return row;
-  };
-  const nestWaiting = () => {
-    for (const { row, parent } of waiting.splice(0)) {
-      const into = rows.get(parent);
-      if (!into) waiting.push({ row, parent });
-      else (into.querySelector(":scope > ul") ?? into.appendChild(h("ul", { class: "nested" }))).append(row);
-    }
-  };
   const focusable = (row: Element | null | undefined) => row?.querySelector<HTMLElement>("a, button");
   const load = async () => {
     const held = document.activeElement === more;
@@ -69,9 +53,8 @@ function pager<T>(
     status.replaceChildren(h("p", { class: "loading" }, "読み込み中…"));
     try {
       const page = await api<Page<T>>(url(cursor));
-      const added = page.items.map(place);
+      const added = page.items.map((item) => h("li", {}, render(item)));
       list.append(...added);
-      nestWaiting();
       first = focusable(added[0]);
       cursor = page.next_cursor ?? "";
       more.hidden = !page.next_cursor;
@@ -90,58 +73,157 @@ function pager<T>(
   return h("div", {}, list, status, more);
 }
 
-export function home(view: HTMLElement) {
+interface Brief {
+  slug: string;
+  name: string;
+  word_count?: number;
+  updated_at?: string;
+}
+interface Overview {
+  count: number;
+  items: (Brief & { child_count: number; children: Brief[] })[];
+}
+
+const tagButton = (tag: Brief, prefix = "") =>
+  h(
+    "a",
+    { href: tagPath(tag.slug), class: "button", "data-size": sizeOf(tag.word_count ?? 0) },
+    h("span", {}, prefix ? h("span", { class: "prefix" }, prefix) : null, tag.name),
+    " ",
+    h("span", { class: "count" }, tag.word_count ? [`${num(tag.word_count)} 語`, tag.updated_at ? `更新日 ${date(tag.updated_at)}` : ""].filter(Boolean).join("・") : "準備中"),
+  );
+
+function overview(current: () => boolean): HTMLElement {
+  const host = h("div");
+  const load = async () => {
+    host.replaceChildren(h("p", { class: "loading", role: "status" }, "読み込み中…"));
+    try {
+      const { count, items } = await api<Overview>("/api/site/overview");
+      if (!current()) return;
+      const side = document.querySelector<HTMLElement>(".side-count")!;
+      side.textContent = `公開中の辞書 ${num(count)} 件`;
+      side.hidden = false;
+      host.replaceChildren(
+        items.length
+          ? h(
+              "ul",
+              { class: "list cloud" },
+              items.map((tag) =>
+                h(
+                  "li",
+                  {},
+                  tagButton(tag),
+                  tag.children.length
+                    ? h(
+                        "ul",
+                        { class: "nested" },
+                        tag.children.map((child) => h("li", {}, tagButton(child))),
+                        tag.child_count > tag.children.length
+                          ? h("li", {}, link(`${tagPath(tag.slug)}#children`, `${tag.name}のカテゴリ ${num(tag.child_count)} 件をすべて見る`, "button more"))
+                          : null,
+                      )
+                    : null,
+                ),
+              ),
+            )
+          : h("div", {}, h("p", {}, "まだ辞書がありません。"), link("/submit", "単語を登録する")),
+      );
+    } catch (error) {
+      if (!current()) return;
+      host.replaceChildren(
+        h("p", { class: "error", role: "alert" }, `読み込めませんでした。${(error as Error).message}`),
+        h("button", { type: "button", class: "button", onclick: load }, "もう一度読み込む"),
+      );
+    }
+  };
+  void load();
+  return host;
+}
+
+const manyChildren = (children: unknown[]) => children.length > 12;
+
+function childList(slug: string, name: string, children: { slug: string; name: string }[]): HTMLElement[] {
+  const title = h("h2", { id: "children", tabIndex: -1 }, `${name}に含まれるカテゴリ（${num(children.length)} 件）`);
+  if (!manyChildren(children)) return [title, h("div", { class: "row related" }, children.map((child) => link(tagPath(child.slug), child.name, "button small")))];
   const results = h("div");
-  const input = h("input", { type: "search", name: "q", maxLength: 50, value: new URLSearchParams(location.search).get("q") ?? "" });
-  const keep = (query: string) => history.replaceState(history.state, "", query ? `/?q=${encodeURIComponent(query)}` : "/");
+  const input = h("input", { type: "search", maxLength: 50, autocomplete: "off" });
   const show = () => {
     const query = input.value.trim();
     results.replaceChildren(
       pager<Tag>(
-        (cursor) => `/api/v1/tags?sort=words&q=${encodeURIComponent(query)}&limit=200&cursor=${cursor}`,
-        (tag) =>
-          h(
-            "a",
-            { href: tagPath(tag.slug), class: "button", "data-size": sizeOf(tag.word_count ?? 0) },
-            h("span", {}, tag.parent ? h("span", { class: "prefix" }, pathName(tag.parent.name, "")) : null, tag.name),
-            " ",
-            h("span", { class: "count" }, tag.word_count ? [`${num(tag.word_count)} 語`, tag.updated_at ? `更新日 ${date(tag.updated_at)}` : ""].filter(Boolean).join("・") : "準備中"),
-          ),
-        {
-          cloud: true,
-          nest: (tag) => ({ key: tag.slug, parent: tag.parent?.slug }),
-          empty: () =>
-            h(
-              "div",
-              {},
-              h("p", {}, query ? `「${query}」に一致するカテゴリはありません。` : "まだ辞書がありません。"),
-              query ? h("p", { class: "help" }, "ここで探せるのはカテゴリ（辞書）の名前で、単語では探せません。単語は、辞書を開いて「含まれる語」で探せます。") : null,
-              h(
-                "div",
-                { class: "row" },
-                query
-                  ? h(
-                      "button",
-                      {
-                        type: "button",
-                        class: "button",
-                        onclick: () => {
-                          input.value = "";
-                          keep("");
-                          show();
-                          input.focus();
-                        },
-                      },
-                      "すべての辞書を表示",
-                    )
-                  : null,
-                link("/submit", "単語を登録する"),
-              ),
-            ),
-        },
+        (cursor) => `/api/v1/tags?sort=words&parent=${encodeURIComponent(slug)}&q=${encodeURIComponent(query)}&limit=12&cursor=${cursor}`,
+        (tag) => tagButton(tag),
+        { cloud: true, empty: () => `「${query}」に一致するカテゴリは、${name}の中にありません。` },
       ),
     );
   };
+  show();
+  return [
+    title,
+    h(
+      "search",
+      {},
+      h(
+        "form",
+        {
+          class: "search-form",
+          onsubmit: (event: Event) => {
+            event.preventDefault();
+            show();
+          },
+        },
+        field(`${name}の中からカテゴリを探す`, input),
+        h("button", { type: "submit", class: "button" }, "検索する"),
+      ),
+    ),
+    results,
+  ];
+}
+
+export function home(view: HTMLElement) {
+  const results = h("div");
+  let shown = 0;
+  const input = h("input", { type: "search", name: "q", maxLength: 50, value: new URLSearchParams(location.search).get("q") ?? "" });
+  const keep = (query: string) => history.replaceState(history.state, "", query ? `/?q=${encodeURIComponent(query)}` : "/");
+  const show = () => {
+    const query = input.value.trim();
+    const turn = ++shown;
+    all.hidden = !query;
+    results.replaceChildren(
+      query
+        ? pager<Tag>(
+            (cursor) => `/api/v1/tags?sort=words&q=${encodeURIComponent(query)}&limit=48&cursor=${cursor}`,
+            (tag) => tagButton(tag, tag.parent ? pathName(tag.parent.name, "") : ""),
+            {
+              cloud: true,
+              empty: () =>
+                h(
+                  "div",
+                  {},
+                  h("p", {}, `「${query}」に一致するカテゴリはありません。`),
+                  h("p", { class: "help" }, "ここで探せるのはカテゴリ（辞書）の名前で、単語では探せません。単語は、辞書を開いて「含まれる語」で探せます。"),
+                  h("div", { class: "row" }, link("/submit", "単語を登録する")),
+                ),
+            },
+          )
+        : overview(() => turn === shown),
+    );
+  };
+  const all = h(
+    "button",
+    {
+      type: "button",
+      class: "button",
+      hidden: true,
+      onclick: () => {
+        input.value = "";
+        keep("");
+        show();
+        input.focus();
+      },
+    },
+    "すべての辞書を表示",
+  );
   view.className = "home wide";
   view.append(
     h("h1", {}, "カテゴリから辞書を探す"),
@@ -160,6 +242,7 @@ export function home(view: HTMLElement) {
         },
         field("カテゴリの名前", input),
         h("button", { type: "submit", class: "button primary" }, "検索する"),
+        all,
       ),
     ),
     results,
@@ -469,14 +552,13 @@ export async function tag(view: HTMLElement, slug: string, current: () => boolea
       : []),
     ...(info.description ? [h("p", {}, info.description)] : []),
     h("p", { class: "help" }, meta),
-    ...(children.length
-      ? [h("div", { class: "row related" }, h("span", { class: "help" }, "含まれるカテゴリ"), children.map((child) => link(tagPath(child.slug), child.name, "button small")))]
-      : []),
+    ...(children.length && !manyChildren(children) ? childList(info.slug, info.name, children) : []),
   );
+  const many = manyChildren(children) ? childList(info.slug, info.name, children) : [];
   if (!version || !groups.length) {
-    view.append(h("p", {}, "配布ファイルはまだありません。語が集まると作ります。"), link("/submit", "単語を登録する"));
+    view.append(h("p", {}, "配布ファイルはまだありません。語が集まると作ります。"), link("/submit", "単語を登録する"), ...many);
     return;
   }
   const releases = await Promise.all(groups.map((group) => api<Release>(`${apiTag(info.slug)}/releases/${version}?group=${group}`)));
-  view.append(downloadPanel(info.slug, version, all, groups, releases), ...wordList(info.slug, all, groups));
+  view.append(downloadPanel(info.slug, version, all, groups, releases), ...many, ...wordList(info.slug, all, groups));
 }

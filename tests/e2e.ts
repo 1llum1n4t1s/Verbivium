@@ -478,6 +478,14 @@ for (let cursor: string | null = ""; cursor !== null && walked.length <= ranked.
 check("語数順の続き", equal(walked, ranked.map((t) => t.slug)), walked);
 const gamesRanked = await found(`sort=words&q=${encodeURIComponent("げーむ")}`);
 check("語数順と検索", equal(gamesRanked, ["ゲーム"]), gamesRanked);
+const children = await found(`sort=words&parent=${encodeURIComponent("ゲーム")}`);
+check("parent で子だけを返す", equal(children, ["ff14"]), children);
+check("parent と q の両方で絞る", equal(await found(`parent=${encodeURIComponent("ゲーム")}&q=zzz`), []));
+check("知らない parent は空", equal(await found("parent=zzz"), []));
+const top: any = (await call("/api/site/overview")).body;
+const gameTop = top.items.find((t: any) => t.slug === "ゲーム");
+check("一覧は最上位だけで、子を添える", gameTop?.child_count === 1 && gameTop.children[0]?.slug === "ff14" && !top.items.some((t: any) => t.slug === "ff14"), top);
+check("公開中の辞書の数は 0 語を除く", top.count === ranked.filter((t) => t.word_count > 0).length, top.count);
 const slugCursor = (await call("/api/v1/tags?limit=1")).body.next_cursor;
 check("sort 無しの cursor は語数順に使えない", (await call(`/api/v1/tags?sort=words&cursor=${slugCursor}`)).status === 422);
 check("知らない sort は 422", (await call("/api/v1/tags?sort=name")).status === 422);

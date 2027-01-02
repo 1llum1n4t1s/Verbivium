@@ -95,6 +95,10 @@ async fn site_api(mut req: Request, env: &Env, path: &[&str]) -> Result<Response
                     }),
                 );
             }
+            ["overview"] => {
+                throttle(env, "READ_LIMIT", write::source_hash(&req, env)?).await?;
+                return read::overview(&req, &db).await;
+            }
             ["auth", "google", "start"] => return auth::start(&req, env),
             ["me", rest @ ..] => {
                 throttle(env, "READ_LIMIT", write::source_hash(&req, env)?).await?;

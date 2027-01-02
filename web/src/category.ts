@@ -60,14 +60,56 @@ export function restoreChoice(categories: Category[], saved: Partial<Choice> | u
   return { category: findCategory(categories, saved?.category ?? "")?.slug ?? "", request: "" };
 }
 
+export const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
+
+const FILTER_FROM = 20;
+const OPEN_CHILDREN = 8;
+
+export interface Listed {
+  slug: string;
+  label: string;
+  more?: number;
+}
+
+export function listed(categories: Category[], query: string, chosen: string): Listed[] {
+  const entry = (c: Category) => ({ slug: c.slug, label: categoryName(categories, c.slug) });
+  const needle = fold(requestName(query));
+  const all = ordered(categories);
+  if (needle) return all.filter((c) => c.slug === chosen || [c.name, c.slug, ...c.aliases].some((name) => fold(name).includes(needle))).map(entry);
+  return all
+    .filter((c) => !c.parent)
+    .flatMap((parent) => {
+      const children = all.filter((c) => c.parent === parent.slug);
+      if (children.length <= OPEN_CHILDREN) return [parent, ...children].map(entry);
+      const kept = children.filter((c) => c.slug === chosen);
+      return [...[parent, ...kept].map(entry), { slug: "", label: `${parent.name} › ほか ${children.length - kept.length} 件（名前で絞り込むと出ます）`, more: children.length }];
+    });
+}
+
 export function categoryField(categories: Category[], initial: Partial<Choice>, label: string, blank: string, help?: string) {
   const select = h(
     "select",
     {},
-    h("option", { value: "" }, blank),
-    ordered(categories).map((c) => h("option", { value: c.slug }, categoryName(categories, c.slug))),
-    h("option", { value: OTHER }, "その他（一覧に無いカテゴリを希望する）"),
   );
+  const filter = h("input", { type: "search", maxLength: 50, autocomplete: "off" });
+  const found = h("p", { class: "help", role: "status" });
+  const fill = (chosen: string) => {
+    const items = listed(categories, filter.value, chosen);
+    select.replaceChildren(
+      h("option", { value: "" }, blank),
+      ...items.map((c) => h("option", { value: c.slug, disabled: Boolean(c.more) }, c.label)),
+      h("option", { value: OTHER }, "その他（一覧に無いカテゴリを希望する）"),
+    );
+    select.value = chosen;
+    if (!filter.value.trim()) return found.replaceChildren();
+    const hits = listed(categories, filter.value, "").length;
+    found.textContent = hits ? `${hits} 件に絞り込みました。下の欄から選んでください` : "一致するカテゴリはありません。無いときは、下の欄で「その他」を選んで希望できます";
+  };
+  filter.addEventListener("input", () => fill(select.value));
+  filter.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") event.preventDefault();
+  });
+  const narrowing = categories.length >= FILTER_FROM ? [field("カテゴリを名前で絞り込む", filter), found] : [];
   const request = h("input", { type: "text", maxLength: 41, autocomplete: "off" });
   const requested = field("希望するカテゴリの名前", request, "20 文字まで。週 1 回の検査で、同じ意味のカテゴリがあればそこに入れ、無ければ作ります。決まるまで公開しません");
   const sync = () => {
@@ -75,14 +117,15 @@ export function categoryField(categories: Category[], initial: Partial<Choice>, 
   };
   select.addEventListener("input", sync);
   const set = (choice: Partial<Choice>) => {
-    select.value = choice.category ?? "";
+    filter.value = "";
+    fill(choice.category ?? "");
     request.value = choice.request ?? "";
     sync();
   };
   set(initial);
   const target = () => (select.value === OTHER ? request : select);
   return {
-    node: h("div", {}, field(label, select, help), requested),
+    node: h("div", {}, narrowing, field(label, select, help), requested),
     select,
     request,
     set,

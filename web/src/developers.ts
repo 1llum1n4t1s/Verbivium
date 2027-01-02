@@ -110,7 +110,7 @@ const PROMPT = `${BASE}/tags?q=医学 を取得して、いちばん語数の多
 
 const ENDPOINTS: [path: string, text: string][] = [
   ["GET /meta", "形式（format）、まとまり（group）、品詞（pos）、規約の版と URL"],
-  ["GET /tags?q=&sort=&cursor=&limit=", "カテゴリの検索と一覧。q は名前か slug の部分一致で、sort=words なら語数の多い順"],
+  ["GET /tags?q=&parent=&sort=&cursor=&limit=", "カテゴリの検索と一覧。q は名前か slug の部分一致、parent は親の slug（その子だけを返す）で、sort=words なら語数の多い順"],
   ["GET /tags/{slug}", "カテゴリの情報、最新の版、まとまりごとの語数、親と子"],
   ["GET /tags/{slug}/releases", "版の一覧"],
   ["GET /tags/{slug}/releases/{番号|latest}?group=", "1 つの版の、1 つのまとまりのファイル（format ごとの ZIP の URL、サイズ、sha256）と出典。すべての語を書き出せない format は word_count が 0 になり、excluded に理由が入る"],

@@ -101,6 +101,12 @@ const TAG_MATCH: &str = "status = 'public' AND alias_of IS NULL AND (?2 = '[]' \
 OR EXISTS (SELECT 1 FROM json_each(?2) f WHERE instr(t.slug, f.value) > 0 OR instr(lower(t.name), f.value) > 0) \
 OR t.id IN (SELECT a.alias_of FROM tags a, json_each(?2) f WHERE a.alias_of IS NOT NULL AND (instr(a.slug, f.value) > 0 OR instr(lower(a.name), f.value) > 0)))";
 
+fn child_filter(number: u8) -> String {
+    format!(
+        "(?{number} = '' OR t.parent_id = (SELECT COALESCE(p.alias_of, p.id) FROM tags p WHERE p.slug = ?{number}))"
+    )
+}
+
 fn words_cursor(cursor: &str) -> Result<(i64, String)> {
     let decoded = decode_cursor(cursor)?;
     decoded
@@ -113,6 +119,7 @@ fn words_cursor(cursor: &str) -> Result<(i64, String)> {
 pub async fn tags(req: &Request, db: &D1Database) -> Result<Response> {
     let limit = limit(req)?;
     let forms = json!(tag_search_forms(&search_query(req)?)).to_string();
+    let parent = query(req, "parent")?.unwrap_or_default();
     let cursor = query(req, "cursor")?;
     match query(req, "sort")?.as_deref() {
         None => {
@@ -122,8 +129,8 @@ pub async fn tags(req: &Request, db: &D1Database) -> Result<Response> {
             };
             let items: Vec<TagSummary> = rows(
                 db,
-                &format!("SELECT {TAG_COLUMNS} FROM tags t WHERE slug > ?1 AND {TAG_MATCH} ORDER BY slug LIMIT ?3"),
-                &[text(&after), text(&forms), number(limit + 1)],
+                &format!("SELECT {TAG_COLUMNS} FROM tags t WHERE slug > ?1 AND {TAG_MATCH} AND {} ORDER BY slug LIMIT ?3", child_filter(4)),
+                &[text(&after), text(&forms), number(limit + 1), text(&parent)],
             )
             .await?;
             cached_json(req, 300, &page(items, limit, |tag| tag.slug.clone()))
@@ -135,8 +142,8 @@ pub async fn tags(req: &Request, db: &D1Database) -> Result<Response> {
             };
             let items: Vec<TagSummary> = rows(
                 db,
-                &format!("SELECT * FROM (SELECT {TAG_COLUMNS} FROM tags t WHERE {TAG_MATCH}) WHERE word_count < ?4 OR (word_count = ?4 AND slug > ?1) ORDER BY word_count DESC, slug LIMIT ?3"),
-                &[text(&after), text(&forms), number(limit + 1), number(count)],
+                &format!("SELECT * FROM (SELECT {TAG_COLUMNS} FROM tags t WHERE {TAG_MATCH} AND {}) WHERE word_count < ?4 OR (word_count = ?4 AND slug > ?1) ORDER BY word_count DESC, slug LIMIT ?3", child_filter(5)),
+                &[text(&after), text(&forms), number(limit + 1), number(count), text(&parent)],
             )
             .await?;
             let next = |tag: &TagSummary| format!("w:{}:{}", tag.word_count, tag.slug);
@@ -144,6 +151,48 @@ pub async fn tags(req: &Request, db: &D1Database) -> Result<Response> {
         }
         Some(_) => Err(ApiError::invalid("sort は words だけです")),
     }
+}
+
+const SHOWN_CHILDREN: i64 = 4;
+
+pub async fn overview(req: &Request, db: &D1Database) -> Result<Response> {
+    #[derive(Deserialize)]
+    struct Found {
+        id: i64,
+        parent_id: Option<i64>,
+        slug: String,
+        name: String,
+        word_count: i64,
+        updated_at: String,
+        siblings: i64,
+        filled: i64,
+    }
+    let found: Vec<Found> = rows(
+        db,
+        &format!(
+            "SELECT * FROM (SELECT *, COUNT(*) OVER (PARTITION BY parent_id) AS siblings, SUM(word_count > 0) OVER () AS filled, ROW_NUMBER() OVER (PARTITION BY parent_id ORDER BY word_count DESC, slug) AS turn \
+             FROM (SELECT t.id, t.parent_id, {TAG_COLUMNS} FROM tags t WHERE status = 'public' AND alias_of IS NULL)) WHERE parent_id IS NULL OR turn <= ?1 ORDER BY word_count DESC, slug"
+        ),
+        &[number(SHOWN_CHILDREN)],
+    )
+    .await?;
+    let brief = |tag: &Found| json!({"slug": tag.slug, "name": tag.name, "word_count": tag.word_count, "updated_at": tag.updated_at});
+    let items: Vec<Value> = found
+        .iter()
+        .filter(|tag| tag.parent_id.is_none())
+        .map(|tag| {
+            let children: Vec<&Found> = found
+                .iter()
+                .filter(|child| child.parent_id == Some(tag.id))
+                .collect();
+            let mut item = brief(tag);
+            item["child_count"] = json!(children.first().map_or(0, |child| child.siblings));
+            item["children"] = children.into_iter().map(brief).collect();
+            item
+        })
+        .collect();
+    let filled = found.first().map_or(0, |tag| tag.filled);
+    cached_json(req, 300, &json!({"count": filled, "items": items}))
 }
 
 #[derive(Deserialize)]

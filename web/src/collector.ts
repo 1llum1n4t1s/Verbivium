@@ -1,5 +1,5 @@
 import { googleButton, startUrl } from "./account";
-import { type Category, categoryField, categoryName, type Choice, choiceProblem, OTHER, payloadOf, requestName } from "./category";
+import { type Category, categoryField, categoryName, type Choice, choiceProblem, fold, OTHER, payloadOf, requestName } from "./category";
 import { type Draft, whileSending } from "./drafts";
 import { ApiFailure, type Config, date, explain, field, forgetMe, h, link, loadMe, num, PERSONAL, POS_LABELS, posSelect, post, reasonText, surelyRefused, turnstile } from "./dom";
 import { ParserUnavailable, parseFile } from "./parser";
@@ -51,8 +51,6 @@ const exportGuides = () => [
   h("p", { class: "help" }, "書き出し方は IME ごとに開いて確かめられます。版によって、画面の名前が違うことがあります。"),
   ...EXPORTS.map(({ name, steps }) => h("details", { class: "steps" }, h("summary", {}, `${name} からの書き出し方`), h("ol", {}, steps.map((step) => h("li", {}, step))))),
 ];
-
-const fold = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60));
 
 function wordFields(categories: Category[], initial: Partial<Draft>, categoryLabel: string, required: boolean) {
   const surface = h("input", { type: "text", maxLength: 200, autocomplete: "off", value: initial.surface ?? "" });

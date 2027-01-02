@@ -3,7 +3,7 @@ import { home, licenses, tag } from "./browse";
 import { copy } from "./copy";
 import { developers } from "./developers";
 import { confirmLeave, confirmRedraw, setGuard } from "./drafts";
-import { api, h, link, loadConfig, num } from "./dom";
+import { h, link, loadConfig } from "./dom";
 import { privacy, terms } from "./legal";
 import { report, submit, withdraw } from "./submit";
 
@@ -17,24 +17,6 @@ function arrange() {
   if (!side) return;
   if (wide.matches) document.querySelector(".side-foot")!.prepend(side.element);
   else side.home.after(side.element);
-}
-
-let counted = false;
-
-function showCount() {
-  if (counted) return;
-  counted = true;
-  api<{ items: { word_count: number }[]; next_cursor: string | null }>("/api/v1/tags?limit=200").then(
-    (page) => {
-      if (page.next_cursor) return;
-      const count = document.querySelector<HTMLElement>(".side-count")!;
-      count.textContent = `公開中の辞書 ${num(page.items.filter((tag) => tag.word_count > 0).length)} 件`;
-      count.hidden = false;
-    },
-    () => {
-      counted = false;
-    },
-  );
 }
 
 function markNav() {
@@ -82,10 +64,7 @@ async function render() {
   try {
     const [first, slug, sub] = segments() ?? ["not-found"];
     void loadConfig().then((c) => showPosting(c.submissions_open), () => showPosting(false));
-    if (!first) {
-      showCount();
-      home(view);
-    }
+    if (!first) home(view);
     else if (first === "tags" && slug && !sub) await tag(view, slug, current);
     else if (first === "tags" && slug && sub === "copy") await copy(view, slug, current);
     else if (first === "tags" && slug && sub === "license") await licenses(view, slug, current);
@@ -122,7 +101,11 @@ async function render() {
   const heading = view.querySelector("h1");
   const name = heading?.textContent?.trim();
   document.title = location.pathname === "/" ? "Verbivium — IME のユーザー辞書を共有する" : name ? `${name} — Verbivium` : "Verbivium";
-  if (heading && !initial) {
+  const target = location.pathname.startsWith("/tags/") && location.hash ? document.getElementById(location.hash.slice(1)) : null;
+  if (target) {
+    target.focus({ preventScroll: true });
+    target.scrollIntoView();
+  } else if (heading && !initial) {
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
     if (wide.matches) scrollTo(0, 0);
