@@ -213,6 +213,8 @@ main nav { margin-block-end: 1rem; }
 .list.cloud:empty { display: none; }
 .cloud .nested { display: grid; gap: 0.5rem; margin: 0.5rem 0 0; padding-inline-start: 0.75rem; border-inline-start: 2px solid var(--hairline); list-style: none; align-content: start; }
 .list.cloud li { display: grid; margin: 0; min-inline-size: 0; }
+.list.cloud.tree { display: block; columns: 14rem; column-gap: 0.75rem; }
+.list.tree > li { margin-block-end: 0.75rem; break-inside: avoid; }
 .cloud .button { flex-direction: column; align-items: flex-start; padding-block: 0.5rem; padding-inline: 1rem; line-height: 1.4; text-align: start; overflow-wrap: anywhere; }
 .cloud [data-size="1"] { font-size: 1.0625rem; }
 .cloud [data-size="2"] { font-size: 1.125rem; }
@@ -222,6 +224,9 @@ main nav { margin-block-end: 1rem; }
 .cloud .more { min-block-size: var(--tap-sm); font-size: var(--text-sm); }
 .cloud .prefix { color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
 .cloud .count { color: var(--muted); font-size: var(--text-sm); font-weight: 400; }
+.list.tree > li:has(> .nested) > .button { border-color: var(--navy); background: var(--navy); color: var(--ivory); }
+.list.tree > li:has(> .nested) > .button:hover { background: color-mix(in srgb, var(--navy), var(--ivory) 10%); }
+.list.tree > li:has(> .nested) > .button .count { color: var(--gold-soft); }
 
 .download-panel { margin-block-end: 2rem; }
 .download-panel h2 { margin-block-start: 1rem; }

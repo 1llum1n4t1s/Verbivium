@@ -107,7 +107,7 @@ function overview(current: () => boolean): HTMLElement {
         items.length
           ? h(
               "ul",
-              { class: "list cloud" },
+              { class: "list cloud tree" },
               items.map((tag) =>
                 h(
                   "li",
