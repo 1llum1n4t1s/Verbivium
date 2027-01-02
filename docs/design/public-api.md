@@ -12,7 +12,7 @@
   - CC0 の同意は利用者本人から取る。
   - IME の入力を自動で集めない（[5 章](submission-review.md)）。
   - 投稿は AI がまとめて検査するため、件数がそのまま費用になる。
-- 自サイトの画面も `/api/v1/` を使います。自サイト専用のもの（Turnstile 付きの投稿・指摘、ログイン、管理）は `/api/site/` に分け、互換は約束しません。
+- 自サイトの画面も `/api/v1/` を使います。自サイト専用のもの（Turnstile 付きの投稿・指摘、ログイン、管理、辞書の最初の一覧）は `/api/site/` に分け、互換は約束しません。
 - 配布ファイルは R2 のカスタムドメイン（`https://files.verbivium.com/`）から直接配り、Worker を通しません。カスタムドメインなら Cloudflare のキャッシュと WAF が使えます。`r2.dev` は流量に制限があり、開発用です（[Public buckets](https://developers.cloudflare.com/r2/buckets/public-buckets/)）。
 
 ### 12.2 認証

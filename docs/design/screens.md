@@ -19,4 +19,4 @@
 
 見た目は、彩度を抑えた藍鼠（#262e3b）・生成り（#f4f1ea）・煤竹（#9c8b68）の落ち着いた配色だけにします。面は単色で、影とグラデーションは使いません。煤竹は線と枠に使い、藍鼠の上の線と枠は砂色（#cfc3a8）を薄くしたものです。藍鼠の上では砂色を、小さな文字と主な操作の枠・薄い地に使い、ダウンロードだけは砂色の塗りにします。ただし辞書の画面（`/tags/` の下）では主な操作がダウンロードやコピーなので、「単語を登録する」は枠だけにします。書体は IBM Plex Sans JP（太さは 500 まで）を自分のサイトから配ります。色の値は `web/style.css` の変数にまとめます。
 
-公開 API は [12 章](public-api.md)です。管理の画面は無く、[管理 API](accounts-and-moderation.md) だけです。自サイト専用の処理（投稿、指摘、ログイン、管理）は `/api/site/` に分けます。登録画面の選択肢は、`GET /api/site/config` の `categories: [{slug, name, parent, aliases}]` から作ります（`parent` は親の slug か null、`aliases` は別名の slug）。
+公開 API は [12 章](public-api.md)です。管理の画面は無く、[管理 API](accounts-and-moderation.md) だけです。自サイト専用の処理（投稿、指摘、ログイン、管理、最初の一覧の `GET /api/site/overview`）は `/api/site/` に分けます。登録画面の選択肢は、`GET /api/site/config` の `categories: [{slug, name, parent, aliases}]` から作ります（`parent` は親の slug か null、`aliases` は別名の slug）。
