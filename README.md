@@ -153,13 +153,13 @@ node_modules/.bin/wrangler.exe d1 execute verbivium --local --command "INSERT IN
 子のカテゴリ（2 段まで。親は最上位に限る）。子の語は親の辞書にも入る。
 
 ```powershell
-node_modules/.bin/wrangler.exe d1 execute verbivium --local --command "INSERT INTO tags (slug, name, status, parent_id, created_at, updated_at) SELECT 'ドラクエ', 'ドラクエ', 'public', id, strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM tags WHERE slug = 'ゲーム' AND parent_id IS NULL AND alias_of IS NULL AND status = 'public'"
+node_modules/.bin/wrangler.exe d1 execute verbivium --local --command "INSERT INTO tags (slug, name, status, parent_id, created_at, updated_at) SELECT 'ペルソナ', 'ペルソナ', 'public', id, strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM tags WHERE slug = 'ゲーム' AND parent_id IS NULL AND alias_of IS NULL AND status = 'public'"
 ```
 
 別名（同じ意味の呼び方）。
 
 ```powershell
-node_modules/.bin/wrangler.exe d1 execute verbivium --local --command "INSERT INTO tags (slug, name, status, alias_of, created_at, updated_at) SELECT 'dq', 'DQ', 'public', id, strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM tags WHERE slug = 'ドラクエ' AND alias_of IS NULL"
+node_modules/.bin/wrangler.exe d1 execute verbivium --local --command "INSERT INTO tags (slug, name, status, alias_of, created_at, updated_at) SELECT 'persona', 'Persona', 'public', id, strftime('%Y-%m-%dT%H:%M:%SZ','now'), strftime('%Y-%m-%dT%H:%M:%SZ','now') FROM tags WHERE slug = 'ペルソナ' AND alias_of IS NULL"
 ```
 
 AI が 2 回続けて判定できなかった希望の名前の語は保留になる（`requests` の `held`）。カテゴリを指定して検査の待ちに戻す。

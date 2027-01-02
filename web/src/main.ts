@@ -56,7 +56,6 @@ async function render() {
   const main = document.querySelector("main")!;
   setGuard(null);
   main.setAttribute("aria-busy", "true");
-  document.body.toggleAttribute("data-tags", location.pathname.startsWith("/tags/"));
   side = null;
   document.querySelector(".side-foot aside")?.remove();
   main.replaceChildren(h("p", { class: "loading", role: "status" }, "読み込み中…"));
